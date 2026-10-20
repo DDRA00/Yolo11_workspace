@@ -36,6 +36,12 @@ Read these in order:
 3. [`yolo11_inference/docs/DOCUMENTATION_INDEX.md`](yolo11_inference/docs/DOCUMENTATION_INDEX.md):
    role-based entry point to the operations, data and model-lifecycle docs.
 
+For what the system actually does today, rather than how it is built, read
+[`docs/SYSTEM_SPEC.md`](docs/SYSTEM_SPEC.md) (繁中). It is an as-built
+specification: per-product inspection rules, verdict and reason codes, data
+retention, deploy gates, the known gaps between the code and the go-live
+expectations, and the targets that still need a decision.
+
 The loop the two projects form: inspection → `Result/` → operator review →
 handoff to training → retrain → gates → `deploy` publishes into
 `yolo11_inference/models` → inspection. The training project's `deploy` task is
