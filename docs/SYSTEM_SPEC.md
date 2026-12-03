@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-03 |
-| 基準版本 | inference **2.0.1**（main `00b082d`）· training **0.5.0**（main `d49a4fb`） |
+| 基準版本 | inference **2.0.2**（main `820e10e`）· training **0.6.0**（main `41bcb85`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -105,7 +105,7 @@
 | INS-PCB-03 | PCBA1/B 位置檢查（中心模式），並用中位數平移做板件對位 | 25 px | 已實作 | `I/models/PCBA1/B/yolo/config.yaml:31-33,86` |
 | INS-PCB-04 | 位置檢查只有 WRONG 會讓板件 NG；UNEXPECTED、UNKNOWN、INVALID 不影響判定 | — | 已實作 | `I/core/position_validator.py:560-569` |
 | INS-PCB-05 | PCBA1/B 異常偵測（anomalib）：異常分數嚴格大於門檻才判 NG | 門檻 0.5；目前是基準模型，沒有用異常樣本驗證過；repo 內的模型包用 YOLO split 訓練，2.0.1 起載入時會被拒絕（見 INS-PCB-06） | 停用 | `I/core/anomalib_lightning_inference.py:407`；`I/config.yaml:12` |
-| INS-PCB-06 | anomalib 模型載入前先比對相容性戳記，不符就拒絕載入；YOLO 不受影響 | 比對 schema 2、anomalib 主次版本、checkpoint sha256；探針分數容差為 1e-4 + 1e-3 × \|預期值\|；2.0.1 起另比對 `input_transform` 與工位實際餵給模型的格式（letterbox 成 `imgsz`、黑邊、INTER_AREA、JPEG），缺少或不同就拒絕，ERROR 會寫出原因 | 已實作 | `I/core/anomalib_lightning_inference.py:106-151,231`；`I/core/anomalib_station_input.py:40,62` |
+| INS-PCB-06 | anomalib 模型載入前先比對相容性戳記，不符就拒絕載入；YOLO 不受影響 | 比對 schema 2、anomalib 主次版本、checkpoint sha256；探針分數容差為 1e-4 + 1e-3 × \|預期值\|；2.0.1 起另比對 `input_transform` 與工位實際餵給模型的格式（letterbox 成 `imgsz`、黑邊、INTER_AREA、JPEG），缺少或不同就拒絕，ERROR 會寫出原因；2.0.2 起載入時不連網路取 backbone 的預訓練權重（離線工位原本載不起預訓練的 PatchCore／PaDiM），權重只來自 checkpoint | 已實作 | `I/core/anomalib_lightning_inference.py:106-151,231`；`I/core/anomalib_station_input.py:40,62` |
 | INS-PCB-07 | 融合模式（YOLO 與 anomalib 同時跑）：任一方出錯就判錯誤，任一方 NG 就判 NG | 每一方最多等 1 秒 | 停用 | `I/core/fusion_inference.py:95-229` |
 
 ---
@@ -292,6 +292,7 @@
 | LIF-08 | anomalib 部署取得與 YOLO 部署相同的 `.deploy.lock`，但沒有版本號、沒有驗收重播，加 `--force` 直接覆寫 | 鎖等待 30 秒 | 部分實作 | `T/src/picture_tool/train/anomalib_trainer.py:602-676,706-718` |
 | LIF-09 | 報告標為不可部署（沒有異常樣本，或不是用工位格式訓練）時，`deploy` 與 `package` 都拒絕；沙盒實驗要明確加 `--allow-unvalidated`。推論端載入時不檢查這個標記 | `usable_for_deployment` | 已實作（訓練端） | `T/src/picture_tool/train/anomalib_trainer.py:496-513,678-690,802` |
 | LIF-13 | anomalib 訓練前把影像轉成工位實際餵給模型的格式（存放在 `station_input/`，原始資料夾不動），轉換方式寫進訓練 metadata、報告與戳記的 `input_transform`；資料夾偵測不再退回 YOLO split | 640×640 letterbox（補黑邊）＋ JPEG | 已實作 | `T/src/picture_tool/train/anomalib_station_input.py:67`；`T/src/picture_tool/train/anomalib_trainer.py:321-339` |
+| LIF-14 | 預訓練 backbone 權重隨訓練 repo 附上（Git LFS），用 `--pre-trained` 訓練 PatchCore／PaDiM 前先填入 Hugging Face 快取，離線也能訓練；檔案缺少、只是 LFS 指標或 SHA-256 不符時停止並說明處理方式，不會改用隨機 backbone。PatchCore 預設 layer2+layer3 | `timm/resnet18.a1_in1k`，revision `491b427b`，Apache-2.0 | 已實作（training 0.6.0） | `T/src/picture_tool/train/pretrained_weights.py`；`T/pre_trained/huggingface/` |
 | LIF-10 | 自動訓練：repo 出貨的設定必須是停用；站上可以在本機自行啟用 | 出貨設定為 `enabled: false` | 停用 | `T/configs/autonomous_training.yaml:14`；`T/tests/test_autotrain_config.py:88-98` |
 | LIF-11 | 自動訓練的升版條件：mAP50 不退步、整體指標退步 ≤ 0.02、漏檢不增加，而且必須通過黃金樣本集 | 結果只會是「升版候選」或「拒絕」，永遠不會自動部署 | 已實作 | `T/src/picture_tool/autotrain/promotion.py:55-254`；`T/src/picture_tool/autotrain/trainer.py:61` |
 
@@ -376,7 +377,7 @@
 | TBD-03 | 每件檢測時間或節拍上限 | 目前沒有定義。實測 p95 133 ms，自動觸發約 404 ms |
 | TBD-04 | 每個產品要檢出哪些缺陷，並確認判定規則 | 目前只寫在模型設定裡，例如 Cable1/A 檢查線序、LED 只檢查顏色；需要跟產品圖面或 BOM 對照確認 |
 | TBD-05 | Cable1/A 什麼時候正式驗證發版，並用正確曝光重拍驗收集 | 目前以「接受風險」模式執行；驗收集的顏色部分已經過時 |
-| TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（2.0.1 起工位會拒絕載入），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 需要離線可取得的預訓練權重（放 repo 或另行下載，待決定） |
+| TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（2.0.1 起工位會拒絕載入），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 的預訓練權重已隨 repo 附上（LIF-14）。Cable1/A 沙盒實驗（不在產線）：只用 07-29 影像訓練時，11-30 之後的正常畫面幾乎全被判異常；加入 12-01 的畫面後 11-30 恢復正常，但 11-17 的畫面全部落在 0.53～0.57，對拍攝條件很敏感，要用 12-01 開線校正後連續幾天的影像才能評估能否上線 |
 | TBD-07 | 資料保存期限與磁碟政策 | 保存期限的程式已經寫好，但沒有啟用；備份從不清理 |
 | TBD-08 | 要不要啟用公司伺服器同步、要傳哪些欄位 | 程式已完成但停用；待送佇列包含全部歷史紀錄 |
 | TBD-09 | 權限劃分：哪些操作要 PIN、要不要閒置自動上鎖、角色要不要分開 | 只有一組共用 PIN；光源校正不需要 PIN |
