@@ -14,8 +14,10 @@ yolo11_workspace/
 ```
 
 - Use `start_inference.bat` for production inference.
-- Use `start_training.bat` for the training GUI or pass an operator handoff JSON
-  path as its first argument.
+- Use `start_training.bat --open` for the training GUI, or pass an operator
+  handoff JSON path as its first argument. It passes its arguments through to
+  `Yolo11_auto_train/open_operator_training.bat`; with no argument it means
+  `--resume-latest`, which fails when there is no resumable job.
 - Do not rename either child directory without updating `workspace.yaml`.
 - Runtime models remain owned by `yolo11_inference/models`; reviewed datasets,
   operator jobs, and training runs remain owned by `Yolo11_auto_train`.
@@ -44,8 +46,14 @@ expectations, and the targets that still need a decision.
 
 The loop the two projects form: inspection → `Result/` → operator review →
 handoff to training → retrain → gates → `deploy` publishes into
-`yolo11_inference/models` → inspection. The training project's `deploy` task is
-the only code path that writes production models.
+`yolo11_inference/models` → (when the product has an active inspection
+release) activate the candidate release → inspection. Deployed is not live:
+with an active inspection release the line keeps running the release's pinned
+snapshot until the candidate release is activated (模型補訓, step 5). The
+training project's `deploy` task is the gated path that writes production YOLO
+models; `picture-tool-runtime-pair --deploy` and `picture-tool-anomalib deploy`
+also write into `models/` with fewer gates (training `docs/ARCHITECTURE.md`
+§7.3).
 
 ## Clone
 
