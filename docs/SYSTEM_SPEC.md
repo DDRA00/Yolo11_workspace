@@ -1,0 +1,382 @@
+# YOLO11 檢測系統現況規格（as-built）
+
+這份文件記錄系統**目前實際怎麼運作**。內容全部取自程式碼與設定檔，不是設計目標。
+哪些地方應該改、目標值該定多少，集中寫在 [§9 已知落差](#9-已知落差) 與 [§10 待決定事項](#10-待決定事項)。
+
+| 項目 | 內容 |
+|---|---|
+| 基準日期 | 2026-12-03 |
+| 基準版本 | inference **2.0.0**（main `a3034f4`）· training **0.5.0**（main `d49a4fb`） |
+| 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
+| 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
+
+**狀態**
+
+| 狀態 | 意思 |
+|---|---|
+| 已實作 | 程式確實在執行 |
+| 停用 | 程式有，但預設關閉 |
+| 無作用 | 設定了卻沒有效果，或行為與預期不符 |
+| 待決定 | 需要業務或產線訂目標 |
+
+**編號前綴**：`SCP` 範圍、`INS` 檢測、`DEC` 判定、`DAT` 資料、`ENV` 環境、`OPS` 現場運作、`REL` 發版、`LIF` 訓練與部署、`GAP` 落差、`TBD` 待決定。
+
+> 本 repo 是公開的，所以這份文件不寫產線產量、良率、人名、密碼與內部位址。需要這些數字時，請查站上資料庫 `Result/inspection_records.sqlite3`。
+
+**維護規則**：
+- 改了程式行為，就在同一個 PR 更新對應的規格列。
+- §10 有了決定後，把目標值寫回 §2–§5 對應的規格列，再把該項從 §10 移除。
+
+---
+
+## 1. 系統範圍
+
+系統由兩個專案組成，彼此不互相 import，只透過檔案與子程序溝通。路徑由工作區根目錄的 `workspace.yaml` 統一定義。
+
+整個系統是一個循環：
+
+```text
+相機取像與判定 → Result 存檔 → 複核標註 → 交接訓練 → 重新訓練 → 部署關卡 → 寫入 models/ →（有生效中檢測發版時）啟用候選發版 → 相機取像與判定
+```
+
+部署只寫入 `models/`。產品有生效中的檢測發版時，產線讀的是發版固定的設定快照，要在推論端「工程控制台 → 模型補訓」第 5 步（上線）啟用候選發版後，才會改用新模型。
+
+| 編號 | 規格 | 現況 | 狀態 | 出處 |
+|---|---|---|---|---|
+| SCP-01 | 推論站：Windows 產線電腦上的 PyQt5 程式，負責取像、判定、存檔、複核 | 產線執行打包好的 exe | 已實作 | `I/GUI.py` |
+| SCP-02 | 訓練專案：整理資料、訓練、評估、匯出 ONNX，通過部署關卡後寫入推論站的 `models/` | 由工程人員執行 | 已實作 | `T/src/picture_tool/tasks/deploy.py` |
+| SCP-03 | 路徑合約：訓練資料、推論模型、站點資料、檢測結果放在哪裡 | `Yolo11_auto_train/data`、`yolo11_inference/models`、`station_data/yolo11_inference`、`Result` | 已實作 | `workspace.yaml` |
+| SCP-04 | 權限：軟體實際只有兩種身分，未輸入 PIN 的人與 PIN 持有者 | 手冊另外定義了操作員、班組長、工程三種角色，但班組長也用工程 PIN | 無作用 | `I/app/gui/panels/control_panel.py`；`I/docs/manuals/OPERATOR_MANUAL.md:14-18` |
+
+### 產品與區域
+
+| 產品／區域 | 後端 | 實際使用情形 |
+|---|---|---|
+| Cable1/A | YOLO | 使用中 |
+| LED/A | YOLO | 只有零星紀錄；LED/B、C、D 已設定，但從未檢測過 |
+| PCBA1/A、B | YOLO | 目前沒有在檢測 |
+| PCBA1/B | anomalib | 只有測試紀錄；模型已於 10-20 用 anomalib 2.7 重新訓練，但用的是 YOLO split，站上不可用（GAP-19） |
+
+---
+
+## 2. 各產品檢測規格
+
+> **注意：Cable1/A 實際依據的不是 config.yaml，而是一個未驗證的發版。**
+> 站上啟用中的檢測發版是 `inspection-v1.0.10`。它的啟用模式是 **RISK_ACCEPTED（接受風險）**，發版本身的狀態是 DRAFT。這個發版把 Cable1/A 固定在三樣東西上：v1.0.6 的設定快照、一份顏色基準、顏色修訂 color-v1.0.3。
+> 所以現場行為以快照為準。例如重複框過濾在快照裡設為 `suppress`（刪除），但目前的 config.yaml 寫的是 `report_only`（只回報）。
+> 另外，發版編號沒有寫進任何檢測紀錄。
+> 出處：`station_data/.inspection_releases/active`；`I/core/detection_system.py:552-595`；`I/core/services/inspection_release_store.py:82-111`
+
+| 產品／區域 | 模型權重 | conf／iou | 判定步驟 | 預期物件 |
+|---|---|---|---|---|
+| Cable1/A | `Cable1_A_v1.0.6_20260727.onnx` | 0.4／0.45 | 顏色 → 重複框過濾 → 數量（嚴格）→ 線序 | 由左到右：紅、綠、橙、黃、黑、黑 |
+| LED/A–D | `LED_color_mixing_v1.0.0_20260210.onnx` | 0.3／0.45 | 只檢查顏色 | 各 9 顆同色：A 白、B 紅、C 綠、D 藍 |
+| PCBA1/A | `best.onnx` | 0.9／0.45 | 數量（嚴格）；推論時另做位置檢查 | J5-1、J5-2、C22B、J6、J7 |
+| PCBA1/B（YOLO） | `best.onnx` | 0.4／0.45 | 數量（嚴格）；推論時另做位置檢查 | J2-1、J2-2、C22A、J3、J4 |
+| PCBA1/B（anomalib） | `model.ckpt`（EfficientAd） | 門檻 0.5 | 異常分數 > 0.5 判 NG | 無 |
+
+所有模型都在 CPU 上執行，輸入縮放到 640×640。四個 LED 區域的權重檔名相同，但檔案內容各不相同。
+
+### Cable1/A
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| INS-CBL-01 | 線序檢查：依框中心的 x 座標由左到右排序，6 條線的類別必須完全符合 | 紅、綠、橙、黃、黑、黑 | 已實作 | `I/models/Cable1/A/yolo/config.yaml:41-49`；`I/core/pipeline/steps.py:489-535` |
+| INS-CBL-02 | 顏色檢查（stats）：最大色塊的占比必須達到該顏色的門檻 | 黑 0.20、黃 0.20、橙 0.25、紅 0.25、綠 0.30，其他顏色 0.35 | 已實作 | `I/core/stats_color_checker.py:26,50-63`；color-v1.0.3 |
+| INS-CBL-03 | 量到的顏色與 YOLO 判的類別不同時，判顏色不符。即使是 YOLO 認錯、顏色本身量對了，仍判 NG | `COLOR_MISMATCH` | 已實作 | `I/core/color_checker.py:462-468` |
+| INS-CBL-04 | 數量檢查（嚴格）：缺件和多件都判 NG | 以顏色校正後的類別計數 | 已實作 | `I/core/pipeline/steps.py:363-447` |
+| INS-CBL-05 | 跨類別重複框過濾：同一條線被框成兩個不同類別時，只保留與顏色一致的那個框 | IoU ≥ 0.9、中心距離比 ≤ 0.1、面積相似度 ≥ 0.8；發版快照設為刪除 | 已實作 | `I/core/pipeline/steps.py:174-317` |
+| INS-CBL-06 | 位置檢查 | 已校正完成（中心模式 180.9 px），但沒有啟用 | 停用 | `I/models/Cable1/A/yolo/config.yaml:60` |
+
+### LED/A–D
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| INS-LED-01 | 顏色檢查（color_qc）：色彩直方圖的 L1 距離不得超過該顏色的門檻 | 藍 0.7、綠 0.4、紅 1、白 1，另有 S／V 百分位規則 | 已實作 | `I/core/color_qc_enhanced.py:310-386` |
+| INS-LED-02 | 每個區域的候選顏色只有預期的那一種，所以只比對距離，不會判成其他顏色 | — | 無作用 | `I/models/LED/*/yolo/config.yaml` |
+| INS-LED-03 | 沒有數量檢查，也沒有線序檢查。多一顆同色 LED 不會被抓到，只有缺件會在 YOLO 階段被發現 | 設定裡沒有 `pipeline` 欄位，採用預設步驟 | 無作用 | `I/core/pipeline/registry.py:146-155` |
+
+### PCBA1/A、PCBA1/B
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| INS-PCB-01 | PCBA1/A 位置檢查（區域模式）：元件必須落在預期區域的邊界內 | 邊界容差 6.78 px | 已實作 | `I/models/PCBA1/A/yolo/config.yaml:42-44,97` |
+| INS-PCB-02 | PCBA1/A 缺槽補救檢查：補救結果會被後面的數量檢查覆蓋，到不了最終判定 | 已啟用但被覆蓋 | 無作用 | `I/core/pipeline/steps.py:422` |
+| INS-PCB-03 | PCBA1/B 位置檢查（中心模式），並用中位數平移做板件對位 | 25 px | 已實作 | `I/models/PCBA1/B/yolo/config.yaml:31-33,86` |
+| INS-PCB-04 | 位置檢查只有 WRONG 會讓板件 NG；UNEXPECTED、UNKNOWN、INVALID 不影響判定 | — | 已實作 | `I/core/position_validator.py:560-569` |
+| INS-PCB-05 | PCBA1/B 異常偵測（anomalib）：異常分數嚴格大於門檻才判 NG | 門檻 0.5；目前是基準模型，沒有用異常樣本驗證過；repo 內的模型包對每張相機原圖都打接近 1.0 分（GAP-19） | 停用 | `I/core/anomalib_lightning_inference.py:407`；`I/config.yaml:12` |
+| INS-PCB-06 | anomalib 模型載入前先比對相容性戳記，不符就拒絕載入；YOLO 不受影響 | 比對 schema 2、anomalib 主次版本、checkpoint sha256；探針分數容差為 1e-4 + 1e-3 × \|預期值\|；不比對 `input_transform`（GAP-19） | 已實作 | `I/core/anomalib_lightning_inference.py:104-149` |
+| INS-PCB-07 | 融合模式（YOLO 與 anomalib 同時跑）：任一方出錯就判錯誤，任一方 NG 就判 NG | 每一方最多等 1 秒 | 停用 | `I/core/fusion_inference.py:95-229` |
+
+---
+
+## 3. 判定規則
+
+每次檢測都依下列順序執行。判定步驟只會把結果降為 NG，不會中斷後面的步驟，所以每個步驟一定會執行完。
+
+1. **防呆**：系統忙碌或流程已在執行時，判 `ERROR`；操作員取消時，判 `CANCELED`。
+2. **準備資源**：切換模型、做 ONNX 預檢、載入顏色模型。顏色模型載入失敗時判 `ERROR`（預設 fail-closed）。
+3. **取像**：相機失敗時判 `ERROR`。
+4. **推論**：YOLO 依原始類別算出缺件、位置與非預期物件。推論出錯時判 `INFERENCE_ERROR`，同步流程不存檔。
+5. **判定步驟**：依設定的順序執行，例如顏色 → 重複框 → 數量 → 線序。
+6. **彙整（finalize）**：任一訊號失敗就判 `DETECTION_FAIL`，否則判 `PASS`。彙整會重新計算一次，所以前面暫時標記的 NG 也可能被清除。
+7. **存檔**：寫入影像、紀錄和資料庫。存檔失敗時，整筆改判 `ERROR`。
+
+出處：`I/core/detection_system.py:1211-1396`；`I/core/pipeline/finalize.py:73-127`；`I/core/pipeline/steps.py:546-625`
+
+### 判定結果
+
+| 結果 | 什麼情況會出現 |
+|---|---|
+| `PASS` | 彙整時沒有任何失敗訊號 |
+| `DETECTION_FAIL` | 任一判定訊號失敗，也就是產品 NG |
+| `INFERENCE_ERROR` | 推論後端出錯或模型未載入；融合模式逾時或其中一方出錯 |
+| `ERROR` | 系統忙碌、設定／模型／顏色模型載入失敗、相機失敗、程式例外、存檔失敗 |
+| `CANCELED` | 操作員取消 |
+
+### NG 原因代碼
+
+出處：`I/core/decision_engine.py:15-97`，BOARD_ALIGNMENT 另見 `I/core/position_validator.py:457`。
+
+| 代碼 | 什麼情況會產生 | 狀態 |
+|---|---|---|
+| `MISSING` | 有缺件 | 已實作 |
+| `UNEXPECTED_COMPONENT` | 出現預期清單以外的物件，或嚴格模式下數量過多 | 已實作 |
+| `COLOR_MISMATCH` | 顏色檢查不通過 | 已實作 |
+| `SEQUENCE_MISMATCH` | 線序不符（數量不同或順序不同） | 已實作 |
+| `WRONG_COMPONENT` | 槽位放錯元件；只有啟用位置檢查的產品才會出現 | 已實作 |
+| `POSITION_SHIFT` | 任一元件的位置判為 WRONG | 已實作 |
+| `ANOMALY_DETECTED` | anomalib 判定異常；融合模式下，只有沒有其他原因時才記錄這個代碼 | 已實作 |
+| `INFERENCE_ERROR` | 推論錯誤或系統錯誤 | 已實作 |
+| `BOARD_ALIGNMENT` | 板件對位品質不合格；以現有設定不可能觸發 | 無作用 |
+| `LOW_CONFIDENCE` | 程式有定義，但從來不會產生 | 無作用 |
+
+---
+
+## 4. 輸出與資料
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| DAT-01 | 影像存放位置 | `Result/日期/產品/區域/結果/{original, preprocessed, annotated, cropped, metadata}/偵測器/` | 已實作 | `I/core/services/results/path_manager.py:57-121` |
+| DAT-02 | 每筆檢測寫一份設定快照 JSON，內容包括判定、原因、偵測框、顏色、線序，以及完整的生效設定 | schema 2 | 已實作 | `I/core/services/results/handler.py:614-707` |
+| DAT-03 | 每筆檢測寫入 SQLite 資料庫（WAL 模式）和 `results.xlsx`（17 欄） | schema v3；資料表 inspections、ai_predictions、inspection_artifacts、review_events、maintenance_events、inspection_sync_outbox | 已實作 | `I/core/services/inspection_database.py:13,290-411` |
+| DAT-04 | NG 證據裁切圖：只有缺件、放錯、位置偏移會產生，所以 Cable1 和 LED 永遠不會有 NG 裁切圖 | — | 已實作 | `I/core/services/results/crops.py:99-155` |
+| DAT-05 | 存檔開關（存原圖、只存 NG、JPEG 品質等）只讀全域設定，模型設定裡的同名欄位不會生效 | 預設全部都存，JPEG 品質 95 | 無作用 | `I/core/services/model_manager.py:245-284` |
+| DAT-06 | 磁碟保留空間：每次存檔前檢查，空間不足時整筆判 `ERROR` | 1024 MB | 已實作 | `I/core/services/results/handler.py:709-732` |
+| DAT-07 | 資料庫自動備份：每次存檔後檢查，最新一份備份超過間隔就再備份一次 | 每 24 小時；舊備份永遠不清理 | 已實作 | `I/core/services/inspection_maintenance.py:624-689` |
+| DAT-08 | 影像保存期限：PASS 30 天、NG 前處理圖 90 天、NG 全部影像 180 天 | 自動清理預設關閉，從來沒有執行過 | 停用 | `I/core/services/inspection_maintenance.py:36-55`；`I/core/config.py:201` |
+| DAT-09 | 日誌：每天一個檔案，按大小滾動，20 MB × 10 份；不會依天數刪除 | — | 已實作 | `I/core/logging_config.py:57-71` |
+| DAT-10 | 同步到公司伺服器：HTTPS、Bearer token（只從環境變數取得）、冪等鍵；只傳紀錄，不傳影像 | 停用中，但待送佇列一直在累積全部歷史紀錄 | 停用 | `I/core/services/inspection_sync.py:109-156,236-285` |
+
+---
+
+## 5. 執行環境與現場運作
+
+### 執行環境
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| ENV-01 | 作業系統 | 只支援 Windows x64 | 已實作 | `I/GUI.py:8` |
+| ENV-02 | 啟動前硬性檢查套件版本，不符就不啟動 | Python 3.11、torch 2.13.0、torchvision 0.28.0、onnxruntime 1.23.2、PyQt5 5.15.11 | 已實作 | `I/tools/check_runtime_environment.py:13-27` |
+| ENV-03 | 只用 CPU 推論；啟動時把 OpenMP 設成被動等待，避免它跟 ONNX Runtime 搶 CPU | `OMP_WAIT_POLICY=PASSIVE` | 已實作 | `I/GUI.py:16-20`；`I/main.py:20` |
+| ENV-04 | Visual C++ 2015–2022 執行階段（ONNX Runtime 需要） | 啟動時不檢查，只在錯誤訊息裡提示 | 無作用 | `I/core/runtime_preflight.py:131-133` |
+| ENV-05 | 建置 exe 後的驗證：做 ONNX Runtime 預檢，並在 exe 裡實際載入每個 anomalib 模型 | 相機 SDK 不在啟動或建置的檢查範圍內 | 已實作 | `I/verify_build.py:213,239` |
+| ENV-06 | 系統檢查工具的硬體建議 | 可用磁碟 ≥ 1 GB，建議 4 個邏輯核心；沒有定義記憶體下限和節拍 | 待決定 | `I/tools/system_check/spec.py:143-176,285-352` |
+
+### 相機與光源
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| OPS-01 | 相機：開啟第一台偵測到的海康 GigE 或 USB3 相機（獨占），連續取像，沒有硬體觸發 | 3072×2048、BayerRG8 | 已實作 | `I/camera/MVS_camera_control.py:117,298-353` |
+| OPS-02 | 曝光：關閉自動曝光。每次檢測前套用該模型的曝光值，值有變才重設並等待穩定 | Cable1/A 曝光 22397 µs、增益 23 | 已實作 | `I/core/detection_system.py:647-789` |
+| OPS-03 | 程式沒有控制的相機參數 | 白平衡、Gamma、自動增益、黑階、幀率 | 待決定 | 非廠商程式中都找不到引用 |
+| OPS-04 | 開線校正：相機就緒時**不會**自動校正。相機就緒、產品選定後跳出「開線校正」視窗；操作員確認治具上是黃金樣本後，才依亮度目標值調整 LED 與曝光。結果只在這次相機連線有效，換產品或相機重連就作廢。狀態為 PENDING、RUNNING、FAILED 時擋下檢測；工程 PIN 可「工程略過」，改用設定檔的曝光檢測。站點沒有亮度目標值時不要求開線校正 | Cable1/A 目標 46.0 ± 1.0 | 已實作 | `I/app/gui/line_start_state.py`；`I/app/gui/line_start_handler.py`；`I/core/services/auto_calibrator.py` |
+| OPS-05 | 相機斷線：連續失敗 5 次就判定斷線 | 自動重連次數設為 0，也就是不會自動重連 | 停用 | `I/core/config.py:157-159` |
+| OPS-06 | LED 光源控制：透過序列埠 | 115200 baud，每 30 秒送一次保持連線 | 已實作 | `I/core/services/light_controller.py` |
+
+### 觸發與效能
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| OPS-07 | 手動檢測：按一次開始，取一張、判一張 | — | 已實作 | `I/app/gui/main_window.py:2025-2079` |
+| OPS-08 | 自動觸發：偵測到產品放上來、靜止清晰後自動拍照判定（7 個狀態的狀態機） | Cable1/A：面積門檻 76944、出現 2 幀、穩定 3 幀、冷卻 250 ms，約 404 ms 觸發；只有 Cable1/A 有設定 | 已實作 | `I/core/auto_trigger.py`；`I/models/Cable1/A/auto_trigger.yaml` |
+| OPS-09 | 推論逾時：只在融合模式生效，而且無法真正中斷推論；單獨跑 YOLO 或 anomalib 都沒有逾時 | 全域 1 秒 | 無作用 | `I/core/fusion_inference.py:95-117` |
+| OPS-10 | 實測延遲：Cable1/A 驗收集 250 張，完整流程，2026-10-20 在新環境量測 | p50 107 ms、p95 133 ms | 已實作 | `I/CHANGELOG.md` |
+| OPS-11 | 節拍或每件檢測時間的要求 | 沒有定義 | 待決定 | — |
+
+### 權限（工程 PIN）
+
+- PIN 用 PBKDF2-SHA256 雜湊後，存在 Windows 使用者設定裡。
+- 連續錯 5 次鎖 30 秒。第一次使用時強制更改預設值。
+- 離開工程頁面或按「鎖定」後就失效。**沒有閒置自動上鎖。**
+- 手冊把 PIN 定位為「防止誤操作」，不是資安機制。
+
+| 需要 PIN | 不需要 PIN |
+|---|---|
+| 相機連線與切換、選擇圖片 | 切換產品、區域、模型 |
+| 模型與顏色版本、發版管理、驗收、編輯模型設定 | 啟用與開始自動觸發 |
+| 模型補訓（複核、送訓、驗收、上線）、新模型、開啟訓練工具 | 查詢檢測紀錄、匯出 Excel |
+| 顯示與輸出開關、校正自動觸發門檻 | 光源校正（會寫入曝光、增益、目標亮度）、每日黃金樣本檢查 |
+| 更改 PIN、建立或取代黃金樣本基準 | 重新載入模型、重設班別統計 |
+| 略過開線校正（工程略過） | 開線校正（操作員確認黃金樣本後校正光源） |
+
+工程控制台的分頁是：版本與上線、模型補訓、新模型、設備與系統、一般與安全。沒有「訓練工作台」分頁；完整的訓練工具由「模型補訓」頁「其他工具」裡的按鈕開啟（`open_operator_training.bat --open`）。
+
+出處：`I/app/gui/panels/control_panel.py:46-822,1105-1121`；`I/app/gui/main_window.py:452-514,607-658`；`I/app/gui/view_builder.py:272-314`；`I/app/gui/line_start_handler.py:272-294`
+
+---
+
+## 6. 發版、版本與回滾
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| REL-01 | 啟用模型版本：權重的 sha256 必須跟清單一致，而且必須有設定快照。站點在地欄位（曝光、增益、校正、存檔設定等 19 個）保留現場的值 | config.yaml 最後才寫入；啟用和回滾都需要 PIN | 已實作 | `I/core/services/model_version_registry.py:29-94,287-428` |
+| REL-02 | 檢測發版：把模型、設定快照、顏色基準綁成一個不可變的版本。啟用時記錄操作者和原因，執行時逐一驗證 sha256 | 狀態 DRAFT／TESTED／BLOCKED；啟用模式 FULL／LIMITED_TRIAL／RISK_ACCEPTED | 已實作 | `I/core/services/inspection_release_store.py`；`I/core/services/inspection_release_models.py:40-126` |
+| REL-03 | 發版政策：FULL 必須完全沒有警告。草稿、有錯誤、有漏檢、顏色漏檢率未知這些警告，不會擋下 LIMITED_TRIAL 和 RISK_ACCEPTED | Cable1/A 目前是 RISK_ACCEPTED，驗證紀錄為 fp 4、fn 0，顏色漏檢率未知 | 待決定 | `I/core/services/inspection_release_models.py:75-126` |
+| REL-04 | 黃金樣本檢查：開班前由人工執行，比對顏色差異和重複性 | Cable1/A 上限：ΔE 10.32、重複性 2.75，保留餘裕 0.6；結果不會擋下生產 | 已實作 | `I/core/services/golden_sample.py:874-933`；`I/app/gui/main_window.py:1950-1968` |
+| REL-05 | 正式上線檢查表要求：位置檢查必須啟用，並用實際治具量測 | Cable1/A 沒有啟用位置檢查，不符合這一項 | 無作用 | `I/docs/operations/PRODUCTION_GO_LIVE_CHECKLIST.md:40` |
+| REL-06 | 發版與回滾 SOP 只寫了複製資料夾的做法，沒有提到檢測發版機制 | — | 無作用 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md` |
+
+---
+
+## 7. 訓練與部署關卡
+
+### 資料與訓練
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| LIF-01 | 推論站交給訓練的交接檔：路徑必須指向 workspace.yaml 定義的位置，樣本與類別必須互相對得上。`job_kind` 為 `retrain`（補訓，預設）或 `new_model`（新模型，必須是 schema 6，資料在 `new_models/<job_id>/`） | schema 6（訓練端接受 1–6） | 已實作 | `T/src/picture_tool/gui/operator_handoff.py:426-718` |
+| LIF-02 | 資料切分：同一張原圖的增強版本不會分散到訓練、驗證、測試不同組；內容相同但標註不同時直接報錯 | 0.7／0.15／0.15 | 已實作 | `T/src/picture_tool/split/dataset_splitter.py:29-71` |
+| LIF-03 | 分層切分（stratified）：需要的套件不在 lockfile 裡，所以實際上一律用固定種子隨機切分 | 設定為 true，但沒有效果 | 無作用 | `T/src/picture_tool/split/dataset_splitter.py:11-15` |
+| LIF-04 | 操作員補訓的資料下限 | 每個類別 ≥ 5 個實例；圖片數：訓練 3、驗證 5、測試 10 | 已實作 | `T/src/picture_tool/gui/operator_handoff.py:42-45,1307-1335` |
+| LIF-05 | 補訓參數：從現役模型接著訓練，凍結前 10 層，用 AdamW；只做不影響顏色的資料增強（不調色相、不翻轉） | epochs 20–300、imgsz 640、batch 8 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:20-106` |
+| LIF-12 | 新模型參數（`job_kind: new_model`）：從通用預訓練權重重新訓練，不凍結任何層，學習率與優化器用 Ultralytics 預設；仍不調色相、飽和度、明度，不左右翻轉；類別以交接檔為準，不強制任何圖片進訓練組 | `models/yolo11n.pt`；推論端送出前至少 20 張已標註圖片 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:68-98`；`T/src/picture_tool/gui/operator_handoff.py:1117-1176`；`I/core/services/new_model_job.py:47` |
+| LIF-06 | 匯出 ONNX：固定 opset 19，跟站上所有現役模型一致；匯出後用 onnxruntime 做冒煙測試 | opset 只是設定值，沒有驗證匯出結果是否真的是 19 | 無作用 | `T/configs/default_pipeline.yaml:364-366`；`T/src/picture_tool/utils/onnx_exporter.py:168-173` |
+
+### 部署關卡
+
+下表比較兩種情況：
+- **預設值**：`default_pipeline.yaml` 的設定。
+- **操作員補訓**：從推論站送出補訓的流程。這個流程會強制開啟關卡，並套用較嚴格的門檻。
+
+| 關卡 | 通過條件 | 預設值 | 操作員補訓 |
+|---|---|---|---|
+| 1 評估 | 精確率、召回率、mAP50、mAP50-95 都達到下限，且相對現役模型的退步不超過容許值 | 關閉；下限 0.50／0.50／0.50／0.25，退步 0.05 | 開啟；下限 0.80／0.90／0.80／0.50，退步 ≤ 0.02，與現役模型在同一個資料集上比較 |
+| 2 位置 | OK 樣本誤拒率、NG 召回率、退步幅度都在限制內；校正資料不能與黃金樣本重疊 | OK 樣本 ≥ 1、誤拒率 0 | OK 樣本 ≥ 10、誤拒率 ≤ 0.005、退步 ≤ 0.01 |
+| 3 檔案來源 | ONNX 必須是同一次訓練的 .pt 匯出的，兩個檔案的 sha256 都要相符 | 一律檢查 | 同左 |
+| 4 數值一致 | 同一張隨機輸入，PT 與 ONNX（用 cv2.dnn 執行）的輸出差距在容差內 | 開啟；rtol、atol 都是 0.001 | 強制開啟 |
+| 5 驗收集 | 用推論站的程式跑最新的驗收快照，漏檢、過殺、退步都不能超過上限 | 關閉；上限都是 0 | 開啟；漏檢與過殺上限等於快照當時的數值，退步上限 0 |
+| 6 顏色前提 | 有啟用顏色檢查時，站上必須已經有顏色模型；訓練產生的顏色統計不會發佈到站上 | 一律檢查 | 同左 |
+
+**新產品例外**（`new_model` 工作）：站上沒有部署中模型時，關卡 1 只看絕對下限，不做退步比較；產品還沒有驗收資料時，關卡 5 改為選用（有驗收資料就照常強制）。站點已啟用位置檢測時，新模型在訓練前就被拒絕。站上沒有設定的新產品，第一次部署的偵測設定只做數量檢查，預期項目由標註推算。
+出處：`T/src/picture_tool/gui/operator_handoff.py:1355-1371,1423-1442,1508-1569`
+
+全部關卡通過後，以交易方式寫入 `models/產品/區域/yolo/`。依序寫入：
+1. 帶版本號的權重
+2. 配對的訓練用 .pt
+3. 清單
+4. 設定快照
+5. 最後才寫 config.yaml
+
+任何一步失敗都會整批回復。舊版本不會被刪除。
+出處：`T/src/picture_tool/tasks/deploy.py:466-573,1587-2305`
+
+**部署不等於上線**：deploy 只寫入 `models/`。產品有生效中的檢測發版時，產線讀的是發版固定的設定快照；推論端「工程控制台 → 模型補訓」會自動建立只換 YOLO 模型的候選發版（草稿），要在第 5 步（上線）啟用後，產線才會改用新模型。
+出處：`I/app/gui/retraining_flow_page.py:1-15`；`I/core/services/retrain_release_candidate.py`
+
+### anomalib 與自動訓練
+
+| 編號 | 規格 | 值 | 狀態 | 出處 |
+|---|---|---|---|---|
+| LIF-07 | anomalib 打包時寫入相容性戳記；無法安全載入的 checkpoint（所有 1.x 版本的檔案）不准打包 | artifact_schema 2；探針 sincos_v2 | 已實作 | `T/src/picture_tool/train/anomalib_compat.py` |
+| LIF-08 | anomalib 部署取得與 YOLO 部署相同的 `.deploy.lock`，但沒有版本號、沒有驗收重播，加 `--force` 直接覆寫 | 鎖等待 30 秒 | 部分實作 | `T/src/picture_tool/train/anomalib_trainer.py:602-676,706-718` |
+| LIF-09 | 報告標為不可部署（沒有異常樣本，或不是用工位格式訓練）時，`deploy` 與 `package` 都拒絕；沙盒實驗要明確加 `--allow-unvalidated`。推論端載入時不檢查這個標記 | `usable_for_deployment` | 已實作（訓練端） | `T/src/picture_tool/train/anomalib_trainer.py:496-513,678-690,802` |
+| LIF-13 | anomalib 訓練前把影像轉成工位實際餵給模型的格式（存放在 `station_input/`，原始資料夾不動），轉換方式寫進訓練 metadata、報告與戳記的 `input_transform`；資料夾偵測不再退回 YOLO split | 640×640 letterbox（補黑邊）＋ JPEG | 已實作 | `T/src/picture_tool/train/anomalib_station_input.py:67`；`T/src/picture_tool/train/anomalib_trainer.py:321-339` |
+| LIF-10 | 自動訓練：repo 出貨的設定必須是停用；站上可以在本機自行啟用 | 出貨設定為 `enabled: false` | 停用 | `T/configs/autonomous_training.yaml:14`；`T/tests/test_autotrain_config.py:88-98` |
+| LIF-11 | 自動訓練的升版條件：mAP50 不退步、整體指標退步 ≤ 0.02、漏檢不增加，而且必須通過黃金樣本集 | 結果只會是「升版候選」或「拒絕」，永遠不會自動部署 | 已實作 | `T/src/picture_tool/autotrain/promotion.py:55-254`；`T/src/picture_tool/autotrain/trainer.py:61` |
+
+---
+
+## 8. 跨專案合約
+
+完整的欄位定義寫在 `Yolo11_auto_train/docs/ARCHITECTURE.md` §1，這裡只列出合約清單。
+
+| 合約 | 方向 | 內容 |
+|---|---|---|
+| `workspace.yaml` | 兩邊讀取 | 訓練資料、推論模型、站點資料、檢測結果四個路徑 |
+| 交接 JSON | 推論 → 訓練 | schema 6，綁定上述四個路徑、樣本清單、類別順序雜湊；`job_kind` 為 `retrain` 或 `new_model` |
+| 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；訓練行程接手後是唯一寫入者 | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線 |
+| 取消請求 | 推論 → 訓練 | 同目錄的 `control.json`，只由推論寫入（`I/tools/operator_job_control.py`），訓練端心跳時讀取；推論不改 `status.json` |
+| 訓練啟動器 | 推論 → 訓練 | `open_operator_training.bat <handoff> --background`（背景執行補訓或新模型工作）、`--open`（開啟訓練工具）、`--label <request.json>`（新模型頁開 LabelImg，結束碼回傳給推論端）；`I/app/gui/training_launcher.py` |
+| 站點 YOLO 目錄 | 訓練 → 推論 | `config.yaml`、`deployment_manifest.yaml`（schema 2）、`weights/`、`versions/` |
+| 站點 anomalib 目錄 | 訓練 → 推論 | `config.yaml`，內含相容性戳記（schema 2；training 0.5.0 起另含 `input_transform`） |
+| 站點在地欄位 | 兩邊共同遵守 | 19 個欄位（曝光、增益、校正、存檔設定、顏色調校等），部署與回滾時保留現場的值。其中 4 個顏色欄位在「現場沒有這個欄位」時，兩邊的處理方式不同 |
+| 鎖 | 兩邊共同遵守 | `.deploy.lock` 讓部署與啟用版本互斥；另有顏色修訂的發佈鎖 |
+| 驗收執行 | 訓練呼叫推論的程式 | `python -m app.acceptance.headless`，也就是部署關卡 5 |
+| 顏色一致性測試資料 | 兩邊各存一份 | 兩份必須位元組完全相同，由 workspace CI 比對 |
+| CI 必要檢查清單 | workspace 讀取兩邊的 CI 結果 | job 名稱必須完全相符；子專案改 CI 名稱時，要同步修改 `.github/submodule-required-checks.json` |
+
+---
+
+## 9. 已知落差
+
+這一節列出實作與預期不符、或設定了卻沒有效果的地方。
+
+| 等級 | 判斷標準 |
+|---|---|
+| **高** | 直接影響判定結果或資料正確性 |
+| **中** | 影響維運或可追溯性 |
+| **低** | 文件問題或死碼 |
+
+| 編號 | 等級 | 落差 | 出處 |
+|---|---|---|---|
+| GAP-01 | **高** | Cable1/A 執行的是「接受風險」模式的草稿發版。檢測紀錄、資料庫、Excel 都沒有記錄發版編號，事後查不出某筆結果是用哪個發版判的 | `I/core/detection_system.py:1379` |
+| GAP-02 | 已解決 | ~~顏色模型或 anomalib 權重遺失時，系統只發警告，關掉該項檢查後繼續判定（fail-open）~~ 2.0.0 起改為 ERROR，見下方「已解決（2026-12-03）」 | `I/core/config_validation.py:98-124` |
+| GAP-03 | **高** | LED 沒有數量檢查，多一顆同色 LED 會判 PASS | `I/models/LED/*/yolo/config.yaml` |
+| GAP-04 | **高** | 操作員用 LabelImg 補的標註，可能因為檔名前綴不同，無法升級成訓練資料：LabelImg 存的是帶前綴的檔名，晉升只讀不帶前綴的標註檔，sidecar 對帳只掃標註工作資料夾。這個問題出現後，還沒有實際交接觸發過 | `T/src/picture_tool/pending_annotations.py:643-649,299-304` |
+| GAP-05 | **高** | 可攜補訓包會把交接檔改寫成 schema 4，導致部署關卡 5（驗收集）不會執行，也沒有把結果送回產線的路徑 | `T/src/picture_tool/portable_training_package.py:341` |
+| GAP-06 | 中 | Cable1/A 驗收集的影像是 07-29 曝光錯誤期間拍的。用目前的顏色校正重跑，有 43 張好品的顏色會判 NG，所以關卡 5 的顏色部分已經不具代表性 | `station_data/acceptance/Cable1/A` |
+| GAP-07 | 中 | 模型設定裡的存檔開關、逾時、`fail_on_unexpected` 都不會生效。例如 LED 設定的「只存 NG」沒有作用 | `I/core/services/model_manager.py:245-284` |
+| GAP-08 | 中 | 推論逾時只對融合模式有效，而且無法真正中斷推論；單獨跑 YOLO 沒有逾時 | `I/core/fusion_inference.py:95-117` |
+| GAP-09 | 中 | 影像保存期限的自動清理從來沒有執行過，資料庫備份也從不清理，磁碟用量只會一直增加 | `I/core/services/inspection_maintenance.py` |
+| GAP-10 | 中 | 公司同步停用中，但待送佇列持續累積。一旦啟用，會一次送出全部歷史紀錄，包含自由輸入的失敗說明文字 | `I/core/services/inspection_repository.py:370-394` |
+| GAP-11 | 中 | PCBA1/A 缺槽補救檢查的結果被數量檢查覆蓋，到不了最終判定 | `I/core/pipeline/steps.py:422` |
+| GAP-12 | 中 | 評估關卡的結果檔沒有綁定權重雜湊，部署時只看「是否通過」 | `T/src/picture_tool/eval/yolo_evaluator.py:255-266` |
+| GAP-13 | 中 | 黑色的顏色門檻：訓練端是 0.45，推論端是 0.20。兩邊的一致性測試沒有涵蓋這個差異 | `T/…/color_verifier.py:241-249`；`I/core/stats_color_checker.py:51-58` |
+| GAP-14 | 中 | 光源校正（會改寫曝光和目標亮度）和自動觸發都不需要 PIN；PIN 也沒有閒置自動上鎖 | `I/app/gui/calibration_handler.py:26-80` |
+| GAP-15 | 中 | 相機自動重連是關閉的；黃金樣本檢查不影響生產，只是建議 | `I/core/config.py:157-159` |
+| GAP-16 | 中 | anomalib 載入時只比對 anomalib 版本，不比對 torch、lightning 版本和影像尺寸；門檻值在兩個地方各讀一次 | `I/core/anomalib_lightning_inference.py:121-126` |
+| GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2230-2244` |
+| GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
+| GAP-19 | **高** | anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線 | `I/core/anomalib_inference_model.py`；`I/core/anomalib_lightning_inference.py:104-149`；`I/models/PCBA1/B/anomalib/` |
+
+### 已解決（2026-12-03，inference 2.0.0／training 0.5.0）
+
+- **GAP-02 缺模型時失效開啟**：已啟用的顏色檢查或 anomalib，檔案不存在或沒有設定路徑時，模型設定驗證會拋出錯誤，該次檢測以 ERROR 結束並指出檔名（與缺少 YOLO 權重相同）。以前只發警告、關掉該項檢查照樣判定：把顏色模型移走後重播已存的 Cable1/A 板子，2 片顏色 NG 的板子變成 PASS；修正後 5 片都是 ERROR，以真實設定重播則判定不變。出處：`I/core/config_validation.py:98-124`（inference #72）。
+- **LIF-09 不可部署的 anomalib 結果照樣能部署**：訓練端的 `deploy` 與 `package` 現在依報告的 `usable_for_deployment` 拒絕（training #30）。推論端仍不檢查，見 GAP-19。
+- **anomalib 訓練輸入與工位不一致（訓練端）**：見 LIF-13。Cable1/A 以工位路徑重播：用相機原圖訓練的 Padim 每張都打 1.0 分（AUROC 0.49）；用工位格式訓練的 PatchCore layer2+layer3 AUROC 0.984（沙盒，未部署）。
+
+### 已解決（2026-12-01）
+
+- **YOLO 訓練靜默中止**：2026-10-19 升級 ML 套件（mlflow 3.17）後，到 2026-12-01 修正前，每個 YOLO 訓練工作（含操作員補訓）一進入訓練就靜默結束：mlflow 3.x 預設拒絕 `./mlruns` 檔案式追蹤，例外沒被工作執行緒攔下，背景程序以代碼 0 結束，狀態停在「訓練中」。所以 10-20 基準版標為「已實作」的 LIF 列，這段期間實際上沒有在訓練。修正：`T/src/picture_tool/tracking/experiment_tracker.py`（`MLFLOW_ALLOW_FILE_STORE`）、`T/src/picture_tool/gui/task_thread.py`（最外層攔下所有例外並把工作標為失敗）。
+- **LabelImg 無法啟動**：鎖定的訓練環境沒有 lxml，LabelImg 一啟動就失敗；現在 lxml 改為選用（`T/src/picture_tool/libs/labelImg/libs/pascal_voc_io.py`）。
+- **部署 ≠ 上線**：產品有生效中檢測發版時，部署到 `models/` 的新模型不會被產線使用。現在推論端會自動建立只換 YOLO 的候選發版（草稿），在「模型補訓」第 5 步啟用後才上線；`status.json` 記錄 `deployed_version`、`deployed_weight_sha256`，讓推論端判斷這筆工作的模型是否已上線（見 §7、§8）。
+
+---
+
+## 10. 待決定事項
+
+這一節不是程式問題，而是系統**應該**達到什麼目標的決定。沒有這些目標，就無法判斷 §9 的落差和目前的過殺率能不能接受。建議由產線主管或品保主導決定，工程提供數據。
+
+| 編號 | 需要決定的事 | 目前狀況 |
+|---|---|---|
+| TBD-01 | 各產品允收的漏檢率 | 關卡 5 以驗收快照當時的漏檢數作為上限；Cable1/A 驗收集目前漏檢 0 |
+| TBD-02 | 各產品允收的過殺率 | 目前沒有上限。實際過殺率與 NG 比例請查站上資料庫（見文件開頭說明） |
+| TBD-03 | 每件檢測時間或節拍上限 | 目前沒有定義。實測 p95 133 ms，自動觸發約 404 ms |
+| TBD-04 | 每個產品要檢出哪些缺陷，並確認判定規則 | 目前只寫在模型設定裡，例如 Cable1/A 檢查線序、LED 只檢查顏色；需要跟產品圖面或 BOM 對照確認 |
+| TBD-05 | Cable1/A 什麼時候正式驗證發版，並用正確曝光重拍驗收集 | 目前以「接受風險」模式執行；驗收集的顏色部分已經過時 |
+| TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（GAP-19），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 需要離線可取得的預訓練權重（放 repo 或另行下載，待決定） |
+| TBD-07 | 資料保存期限與磁碟政策 | 保存期限的程式已經寫好，但沒有啟用；備份從不清理 |
+| TBD-08 | 要不要啟用公司伺服器同步、要傳哪些欄位 | 程式已完成但停用；待送佇列包含全部歷史紀錄 |
+| TBD-09 | 權限劃分：哪些操作要 PIN、要不要閒置自動上鎖、角色要不要分開 | 只有一組共用 PIN；光源校正不需要 PIN |
+| TBD-10 | 光學條件標準化與斷線處理：白平衡、色卡、相機自動重連 | 程式不控制白平衡等參數；站上沒有色卡；自動重連是關閉的 |
