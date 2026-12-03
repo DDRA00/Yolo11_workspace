@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-03 |
-| 基準版本 | inference **2.0.0**（main `a3034f4`）· training **0.5.0**（main `d49a4fb`） |
+| 基準版本 | inference **2.0.1**（main `00b082d`）· training **0.5.0**（main `d49a4fb`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -55,7 +55,7 @@
 | Cable1/A | YOLO | 使用中 |
 | LED/A | YOLO | 只有零星紀錄；LED/B、C、D 已設定，但從未檢測過 |
 | PCBA1/A、B | YOLO | 目前沒有在檢測 |
-| PCBA1/B | anomalib | 只有測試紀錄；模型已於 10-20 用 anomalib 2.7 重新訓練，但用的是 YOLO split，站上不可用（GAP-19） |
+| PCBA1/B | anomalib | 只有測試紀錄；模型已於 10-20 用 anomalib 2.7 重新訓練，但用的是 YOLO split，戳記沒有 `input_transform`，2.0.1 起工位會拒絕載入 |
 
 ---
 
@@ -104,8 +104,8 @@
 | INS-PCB-02 | PCBA1/A 缺槽補救檢查：補救結果會被後面的數量檢查覆蓋，到不了最終判定 | 已啟用但被覆蓋 | 無作用 | `I/core/pipeline/steps.py:422` |
 | INS-PCB-03 | PCBA1/B 位置檢查（中心模式），並用中位數平移做板件對位 | 25 px | 已實作 | `I/models/PCBA1/B/yolo/config.yaml:31-33,86` |
 | INS-PCB-04 | 位置檢查只有 WRONG 會讓板件 NG；UNEXPECTED、UNKNOWN、INVALID 不影響判定 | — | 已實作 | `I/core/position_validator.py:560-569` |
-| INS-PCB-05 | PCBA1/B 異常偵測（anomalib）：異常分數嚴格大於門檻才判 NG | 門檻 0.5；目前是基準模型，沒有用異常樣本驗證過；repo 內的模型包對每張相機原圖都打接近 1.0 分（GAP-19） | 停用 | `I/core/anomalib_lightning_inference.py:407`；`I/config.yaml:12` |
-| INS-PCB-06 | anomalib 模型載入前先比對相容性戳記，不符就拒絕載入；YOLO 不受影響 | 比對 schema 2、anomalib 主次版本、checkpoint sha256；探針分數容差為 1e-4 + 1e-3 × \|預期值\|；不比對 `input_transform`（GAP-19） | 已實作 | `I/core/anomalib_lightning_inference.py:104-149` |
+| INS-PCB-05 | PCBA1/B 異常偵測（anomalib）：異常分數嚴格大於門檻才判 NG | 門檻 0.5；目前是基準模型，沒有用異常樣本驗證過；repo 內的模型包用 YOLO split 訓練，2.0.1 起載入時會被拒絕（見 INS-PCB-06） | 停用 | `I/core/anomalib_lightning_inference.py:407`；`I/config.yaml:12` |
+| INS-PCB-06 | anomalib 模型載入前先比對相容性戳記，不符就拒絕載入；YOLO 不受影響 | 比對 schema 2、anomalib 主次版本、checkpoint sha256；探針分數容差為 1e-4 + 1e-3 × \|預期值\|；2.0.1 起另比對 `input_transform` 與工位實際餵給模型的格式（letterbox 成 `imgsz`、黑邊、INTER_AREA、JPEG），缺少或不同就拒絕，ERROR 會寫出原因 | 已實作 | `I/core/anomalib_lightning_inference.py:106-151,231`；`I/core/anomalib_station_input.py:40,62` |
 | INS-PCB-07 | 融合模式（YOLO 與 anomalib 同時跑）：任一方出錯就判錯誤，任一方 NG 就判 NG | 每一方最多等 1 秒 | 停用 | `I/core/fusion_inference.py:95-229` |
 
 ---
@@ -348,13 +348,14 @@
 | GAP-16 | 中 | anomalib 載入時只比對 anomalib 版本，不比對 torch、lightning 版本和影像尺寸；門檻值在兩個地方各讀一次 | `I/core/anomalib_lightning_inference.py:121-126` |
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2230-2244` |
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
-| GAP-19 | **高** | anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線 | `I/core/anomalib_inference_model.py`；`I/core/anomalib_lightning_inference.py:104-149`；`I/models/PCBA1/B/anomalib/` |
+| GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
 
-### 已解決（2026-12-03，inference 2.0.0／training 0.5.0）
+### 已解決（2026-12-03，inference 2.0.0／2.0.1／training 0.5.0）
 
 - **GAP-02 缺模型時失效開啟**：已啟用的顏色檢查或 anomalib，檔案不存在或沒有設定路徑時，模型設定驗證會拋出錯誤，該次檢測以 ERROR 結束並指出檔名（與缺少 YOLO 權重相同）。以前只發警告、關掉該項檢查照樣判定：把顏色模型移走後重播已存的 Cable1/A 板子，2 片顏色 NG 的板子變成 PASS；修正後 5 片都是 ERROR，以真實設定重播則判定不變。出處：`I/core/config_validation.py:98-124`（inference #72）。
-- **LIF-09 不可部署的 anomalib 結果照樣能部署**：訓練端的 `deploy` 與 `package` 現在依報告的 `usable_for_deployment` 拒絕（training #30）。推論端仍不檢查，見 GAP-19。
+- **LIF-09 不可部署的 anomalib 結果照樣能部署**：訓練端的 `deploy` 與 `package` 現在依報告的 `usable_for_deployment` 拒絕（training #30）。推論端不檢查這個標記，但 2.0.1 起會拒絕沒有記錄工位輸入的模型（GAP-19）。
 - **anomalib 訓練輸入與工位不一致（訓練端）**：見 LIF-13。Cable1/A 以工位路徑重播：用相機原圖訓練的 Padim 每張都打 1.0 分（AUROC 0.49）；用工位格式訓練的 PatchCore layer2+layer3 AUROC 0.984（沙盒，未部署）。
+- **GAP-19 工位不比對 anomalib 的訓練輸入**（inference 2.0.1，#76）：載入模型時比對戳記的 `input_transform` 與 `infer()` 實際餵給模型的格式，缺少或任何欄位不同就拒絕，切換模型與推論兩條路徑都會檢查，ERROR 會寫出不同的欄位與處理方式。以沙盒重播：戳記有記錄的 Cable1/A Padim 130 張分數與改動前完全相同；沒有記錄的 PatchCore 與 repo 內的 PCBA1/B 都以 ERROR 結束。建置驗證的 `--check-anomalib` 只列出這類模型、不會失敗；CI 的執行檔因為取出的是 Git LFS 指標，對 PCBA1/B 只檢查匯入。
 
 ### 已解決（2026-12-01）
 
@@ -375,7 +376,7 @@
 | TBD-03 | 每件檢測時間或節拍上限 | 目前沒有定義。實測 p95 133 ms，自動觸發約 404 ms |
 | TBD-04 | 每個產品要檢出哪些缺陷，並確認判定規則 | 目前只寫在模型設定裡，例如 Cable1/A 檢查線序、LED 只檢查顏色；需要跟產品圖面或 BOM 對照確認 |
 | TBD-05 | Cable1/A 什麼時候正式驗證發版，並用正確曝光重拍驗收集 | 目前以「接受風險」模式執行；驗收集的顏色部分已經過時 |
-| TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（GAP-19），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 需要離線可取得的預訓練權重（放 repo 或另行下載，待決定） |
+| TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（2.0.1 起工位會拒絕載入），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 需要離線可取得的預訓練權重（放 repo 或另行下載，待決定） |
 | TBD-07 | 資料保存期限與磁碟政策 | 保存期限的程式已經寫好，但沒有啟用；備份從不清理 |
 | TBD-08 | 要不要啟用公司伺服器同步、要傳哪些欄位 | 程式已完成但停用；待送佇列包含全部歷史紀錄 |
 | TBD-09 | 權限劃分：哪些操作要 PIN、要不要閒置自動上鎖、角色要不要分開 | 只有一組共用 PIN；光源校正不需要 PIN |
