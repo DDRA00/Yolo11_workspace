@@ -5,8 +5,8 @@
 
 | 項目 | 內容 |
 |---|---|
-| 基準日期 | 2026-12-03 |
-| 基準版本 | inference **2.0.2**（main `820e10e`）· training **0.6.0**（main `41bcb85`） |
+| 基準日期 | 2026-12-04 |
+| 基準版本 | inference **2.1.0**（main `3e560e5`）· training **0.6.0**（main `41bcb85`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -190,7 +190,7 @@
 | OPS-01 | 相機：開啟第一台偵測到的海康 GigE 或 USB3 相機（獨占），連續取像，沒有硬體觸發 | 3072×2048、BayerRG8 | 已實作 | `I/camera/MVS_camera_control.py:117,298-353` |
 | OPS-02 | 曝光：關閉自動曝光。每次檢測前套用該模型的曝光值，值有變才重設並等待穩定 | Cable1/A 曝光 22397 µs、增益 23 | 已實作 | `I/core/detection_system.py:647-789` |
 | OPS-03 | 程式沒有控制的相機參數 | 白平衡、Gamma、自動增益、黑階、幀率 | 待決定 | 非廠商程式中都找不到引用 |
-| OPS-04 | 開線校正：相機就緒時**不會**自動校正。相機就緒、產品選定後跳出「開線校正」視窗；操作員確認治具上是黃金樣本後，才依亮度目標值調整 LED 與曝光。結果只在這次相機連線有效，換產品或相機重連就作廢。狀態為 PENDING、RUNNING、FAILED 時擋下檢測；工程 PIN 可「工程略過」，改用設定檔的曝光檢測。站點沒有亮度目標值時不要求開線校正 | Cable1/A 目標 46.0 ± 1.0 | 已實作 | `I/app/gui/line_start_state.py`；`I/app/gui/line_start_handler.py`；`I/core/services/auto_calibrator.py` |
+| OPS-04 | 開線校正：相機就緒時**不會**自動校正。相機就緒、產品選定後跳出「開線校正」視窗；操作員確認治具上是黃金樣本後，才依亮度目標值調整 LED 與曝光。結果只在這次相機連線有效，換產品或相機重連就作廢。狀態為 NEEDS_TARGET、PENDING、RUNNING、FAILED 時擋下相機檢測（用存檔圖片檢測不擋）；工程 PIN 可「工程略過」，改用設定檔的曝光檢測。2.1.0 起站點沒有亮度目標值時也擋（NEEDS_TARGET，頂端顯示「開線：未設目標亮度」）：工程按「設定目標亮度（需 PIN）」開光源校正視窗，在黃金樣本上存下目標後，才進入一般開線校正；目標不取自當下畫面。2.1.0 之前這類站點不擋，直接用設定檔或全域預設的曝光 | Cable1/A 目標 46.0 ± 1.0；LED、PCBA1 沒有目標，2.1.0 後第一次用相機檢測要工程設定 | 已實作 | `I/app/gui/line_start_state.py`；`I/app/gui/line_start_handler.py`；`I/core/services/auto_calibrator.py` |
 | OPS-05 | 相機斷線：連續失敗 5 次就判定斷線 | 自動重連次數設為 0，也就是不會自動重連 | 停用 | `I/core/config.py:157-159` |
 | OPS-06 | LED 光源控制：透過序列埠 | 115200 baud，每 30 秒送一次保持連線 | 已實作 | `I/core/services/light_controller.py` |
 
@@ -219,6 +219,9 @@
 | 顯示與輸出開關、校正自動觸發門檻 | 光源校正（會寫入曝光、增益、目標亮度）、每日黃金樣本檢查 |
 | 更改 PIN、建立或取代黃金樣本基準 | 重新載入模型、重設班別統計 |
 | 略過開線校正（工程略過） | 開線校正（操作員確認黃金樣本後校正光源） |
+| 從開線校正視窗設定目標亮度（產品沒有目標時，2.1.0 起） | |
+
+模型類型（YOLO／anomalib／融合）2.1.0 起也在頂列的產品選單切換：產品／區域有不只一種模型時每種各一筆（例如 `PCBA1 · B · YOLO`、`· Anomalib`、`· 混合`，YOLO 排第一），只有一種時維持短名（`Cable1 · A`）；工程控制台「一般與安全」的模型選項保留並同步。目前只有 PCBA1/B 有兩種模型（`I/app/gui/panels/top_bar.py`）。
 
 工程控制台的分頁是：版本與上線、模型補訓、新模型、設備與系統、一般與安全。沒有「訓練工作台」分頁；完整的訓練工具由「模型補訓」頁「其他工具」裡的按鈕開啟（`open_operator_training.bat --open`）。
 
@@ -344,7 +347,7 @@
 | GAP-11 | 中 | PCBA1/A 缺槽補救檢查的結果被數量檢查覆蓋，到不了最終判定 | `I/core/pipeline/steps.py:422` |
 | GAP-12 | 中 | 評估關卡的結果檔沒有綁定權重雜湊，部署時只看「是否通過」 | `T/src/picture_tool/eval/yolo_evaluator.py:255-266` |
 | GAP-13 | 中 | 黑色的顏色門檻：訓練端是 0.45，推論端是 0.20。兩邊的一致性測試沒有涵蓋這個差異 | `T/…/color_verifier.py:241-249`；`I/core/stats_color_checker.py:51-58` |
-| GAP-14 | 中 | 光源校正（會改寫曝光和目標亮度）和自動觸發都不需要 PIN；PIN 也沒有閒置自動上鎖 | `I/app/gui/calibration_handler.py:26-80` |
+| GAP-14 | 中 | 光源校正（會改寫曝光和目標亮度）和自動觸發都不需要 PIN；PIN 也沒有閒置自動上鎖。2.1.0 起，產品沒有目標亮度時從開線校正視窗設定目標要 PIN，但選單的「燈光控制 → 光源校正」仍然不用 | `I/app/gui/calibration_handler.py:26-80` |
 | GAP-15 | 中 | 相機自動重連是關閉的；黃金樣本檢查不影響生產，只是建議 | `I/core/config.py:157-159` |
 | GAP-16 | 中 | anomalib 載入時只比對 anomalib 版本，不比對 torch、lightning 版本和影像尺寸；門檻值在兩個地方各讀一次 | `I/core/anomalib_lightning_inference.py:121-126` |
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2230-2244` |
