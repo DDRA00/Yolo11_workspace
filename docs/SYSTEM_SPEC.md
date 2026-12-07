@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.1.2**（main `99eae43`）· training **0.6.0**（main `41bcb85`） |
+| 基準版本 | inference **2.1.2**（main `8fa0427`）· training **0.6.1**（main `0ef1546`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -292,10 +292,11 @@
 | 編號 | 規格 | 值 | 狀態 | 出處 |
 |---|---|---|---|---|
 | LIF-07 | anomalib 打包時寫入相容性戳記；無法安全載入的 checkpoint（所有 1.x 版本的檔案）不准打包 | artifact_schema 2；探針 sincos_v2 | 已實作 | `T/src/picture_tool/train/anomalib_compat.py` |
-| LIF-08 | anomalib 部署取得與 YOLO 部署相同的 `.deploy.lock`，但沒有版本號、沒有驗收重播，加 `--force` 直接覆寫 | 鎖等待 30 秒 | 部分實作 | `T/src/picture_tool/train/anomalib_trainer.py:602-676,706-718` |
-| LIF-09 | 報告標為不可部署（沒有異常樣本，或不是用工位格式訓練）時，`deploy` 與 `package` 都拒絕；沙盒實驗要明確加 `--allow-unvalidated`。推論端載入時不檢查這個標記 | `usable_for_deployment` | 已實作（訓練端） | `T/src/picture_tool/train/anomalib_trainer.py:496-513,678-690,802` |
-| LIF-13 | anomalib 訓練前把影像轉成工位實際餵給模型的格式（存放在 `station_input/`，原始資料夾不動），轉換方式寫進訓練 metadata、報告與戳記的 `input_transform`；資料夾偵測不再退回 YOLO split | 640×640 letterbox（補黑邊）＋ JPEG | 已實作 | `T/src/picture_tool/train/anomalib_station_input.py:67`；`T/src/picture_tool/train/anomalib_trainer.py:321-339` |
+| LIF-08 | anomalib 部署取得與 YOLO 部署相同的 `.deploy.lock`，但沒有版本號、沒有驗收重播，加 `--force` 直接覆寫 | 鎖等待 30 秒 | 部分實作 | `T/src/picture_tool/train/anomalib_trainer.py:643-713,737-759` |
+| LIF-09 | 報告標為不可部署（沒有異常樣本，或不是用工位格式訓練）時，`deploy` 與 `package` 都拒絕；沙盒實驗要明確加 `--allow-unvalidated`。推論端載入時不檢查這個標記 | `usable_for_deployment` | 已實作（訓練端） | `T/src/picture_tool/train/anomalib_trainer.py:521-553,719-734,843` |
+| LIF-13 | anomalib 訓練前把影像轉成工位實際餵給模型的格式（存放在 `station_input/`，原始資料夾不動），轉換方式寫進訓練 metadata、報告與戳記的 `input_transform`；資料夾偵測不再退回 YOLO split | 640×640 letterbox（補黑邊）＋ JPEG | 已實作 | `T/src/picture_tool/train/anomalib_station_input.py:67`；`T/src/picture_tool/train/anomalib_trainer.py:356-388` |
 | LIF-14 | 預訓練 backbone 權重隨訓練 repo 附上（Git LFS），用 `--pre-trained` 訓練 PatchCore／PaDiM 前先填入 Hugging Face 快取，離線也能訓練；檔案缺少、只是 LFS 指標或 SHA-256 不符時停止並說明處理方式，不會改用隨機 backbone。PatchCore 預設 layer2+layer3 | `timm/resnet18.a1_in1k`，revision `491b427b`，Apache-2.0 | 已實作（training 0.6.0） | `T/src/picture_tool/train/pretrained_weights.py`；`T/pre_trained/huggingface/` |
+| LIF-15 | anomalib 訓練可重現：建立 datamodule 與模型前，用設定的 `seed` 固定 Python、numpy、torch 的亂數（PatchCore 記憶庫的隨機起點、隨機投影、未預訓練 backbone 的初始值），同一批影像訓練兩次得到同一個模型；`seed: null` 時發出警告。換一批影像訓練，門檻位置仍會移動，所以部署前仍要驗收重播（LIF-08） | `seed` 預設 42 | 已實作（training 0.6.1） | `T/src/picture_tool/train/anomalib_trainer.py:299,329-352`；`T/tests/test_anomalib_real_stack.py:139` |
 | LIF-10 | 自動訓練：repo 出貨的設定必須是停用；站上可以在本機自行啟用 | 出貨設定為 `enabled: false` | 停用 | `T/configs/autonomous_training.yaml:14`；`T/tests/test_autotrain_config.py:88-98` |
 | LIF-11 | 自動訓練的升版條件：mAP50 不退步、整體指標退步 ≤ 0.02、漏檢不增加，而且必須通過黃金樣本集 | 結果只會是「升版候選」或「拒絕」，永遠不會自動部署 | 已實作 | `T/src/picture_tool/autotrain/promotion.py:55-254`；`T/src/picture_tool/autotrain/trainer.py:61` |
 
@@ -354,6 +355,10 @@
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
 
+### 已解決（2026-12-07，training 0.6.1）
+
+- **anomalib 每次訓練出不同的模型**（training #41，見 LIF-15）：設定的 `seed` 只用在資料切分，PatchCore 挑記憶庫的隨機起點與隨機投影都沒有固定。用同一批 Cable1/A 影像訓練兩次，經工位路徑重播，分數整體差約 0.14（最多 0.25），門檻 0.5 時 149 張有 13 張判定翻轉；AUROC 相同，也就是排序不變，但門檻落點每次不同。修正後再訓練兩次：99 個模型張量相同，149 張分數相同。固定種子後的離線評估（12-01 影像依拍攝批次留出）：沒參與訓練的 30 張正常品誤判 1 張，3 片線序對調板都抓到。開線校正後只有一天的影像，所以 Cable1/A 的 anomalib 仍不能上線。
+
 ### 已解決（2026-12-03，inference 2.0.0／2.0.1／training 0.5.0）
 
 - **GAP-02 缺模型時失效開啟**：已啟用的顏色檢查或 anomalib，檔案不存在或沒有設定路徑時，模型設定驗證會拋出錯誤，該次檢測以 ERROR 結束並指出檔名（與缺少 YOLO 權重相同）。以前只發警告、關掉該項檢查照樣判定：把顏色模型移走後重播已存的 Cable1/A 板子，2 片顏色 NG 的板子變成 PASS；修正後 5 片都是 ERROR，以真實設定重播則判定不變。出處：`I/core/config_validation.py:98-124`（inference #72）。
@@ -380,7 +385,7 @@
 | TBD-03 | 每件檢測時間或節拍上限 | 目前沒有定義。實測 p95 133 ms，自動觸發約 404 ms |
 | TBD-04 | 每個產品要檢出哪些缺陷，並確認判定規則 | 目前只寫在模型設定裡，例如 Cable1/A 檢查線序、LED 只檢查顏色；需要跟產品圖面或 BOM 對照確認 |
 | TBD-05 | Cable1/A 什麼時候正式驗證發版，並用正確曝光重拍驗收集 | 目前以「接受風險」模式執行；驗收集的顏色部分已經過時 |
-| TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（2.0.1 起工位會拒絕載入），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 的預訓練權重已隨 repo 附上（LIF-14）。Cable1/A 沙盒實驗（不在產線）：只用 07-29 影像訓練時，11-30 之後的正常畫面幾乎全被判異常；加入 12-01 的畫面後 11-30 恢復正常，但 11-17 的畫面全部落在 0.53～0.57，對拍攝條件很敏感，要用 12-01 開線校正後連續幾天的影像才能評估能否上線 |
+| TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（2.0.1 起工位會拒絕載入），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 的預訓練權重已隨 repo 附上（LIF-14）。Cable1/A 沙盒實驗（不在產線）：只用 07-29 影像訓練時，11-30 之後的正常畫面幾乎全被判異常；加入 12-01 的畫面並固定種子後（LIF-15），11-17 的正常畫面約 0.40、11-30 為 0.00，都低於門檻 0.5（12-03 記下的 11-17 落在 0.53～0.57，是一次未固定種子的訓練）。12-01 的影像依拍攝批次留出時，沒參與訓練的 30 張正常品誤判 1 張。要用 12-01 開線校正後連續幾天的影像才能評估能否上線 |
 | TBD-07 | 資料保存期限與磁碟政策 | 保存期限的程式已經寫好，但沒有啟用；備份從不清理 |
 | TBD-08 | 要不要啟用公司伺服器同步、要傳哪些欄位 | 程式已完成但停用；待送佇列包含全部歷史紀錄 |
 | TBD-09 | 權限劃分：哪些操作要 PIN、要不要閒置自動上鎖、角色要不要分開 | 只有一組共用 PIN；光源校正不需要 PIN |
