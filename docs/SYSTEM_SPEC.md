@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.1.2**（main `8fa0427`）· training **0.6.1**（main `0ef1546`） |
+| 基準版本 | inference **2.1.2**（main `47362df`）· training **0.6.2**（main `4f3a146`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -254,6 +254,7 @@
 | LIF-04 | 操作員補訓的資料下限 | 每個類別 ≥ 5 個實例；圖片數：訓練 3、驗證 5、測試 10 | 已實作 | `T/src/picture_tool/gui/operator_handoff.py:42-45,1307-1335` |
 | LIF-05 | 補訓參數：從現役模型接著訓練，凍結前 10 層，用 AdamW；只做不影響顏色的資料增強（不調色相、不翻轉） | epochs 20–300、imgsz 640、batch 8 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:20-106` |
 | LIF-12 | 新模型參數（`job_kind: new_model`）：從通用預訓練權重重新訓練，不凍結任何層，學習率與優化器用 Ultralytics 預設；仍不調色相、飽和度、明度，不左右翻轉；類別以交接檔為準，不強制任何圖片進訓練組 | `models/yolo11n.pt`；推論端送出前至少 20 張已標註圖片 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:68-98`；`T/src/picture_tool/gui/operator_handoff.py:1117-1176`；`I/core/services/new_model_job.py:47` |
+| LIF-16 | YOLO 資料擴增讀標註時，框超出影像邊緣在容許值以內視為四捨五入（標註只寫到小數 6 位，貼邊的框會超出約 1e-6），裁回邊緣且只重算超出的那一軸；超出更多時停止，錯誤訊息寫明標註檔與行號。操作員補訓與自動訓練走同一步 | 容許 1e-3（640 px 下 0.64 px） | 已實作（training 0.6.2） | `T/src/picture_tool/augment/yolo_data_augmentor.py:43-101,379`；`T/tests/test_yolo_augmentation_edge_boxes.py` |
 | LIF-06 | 匯出 ONNX：固定 opset 19，跟站上所有現役模型一致；匯出後用 onnxruntime 做冒煙測試 | opset 只是設定值，沒有驗證匯出結果是否真的是 19 | 無作用 | `T/configs/default_pipeline.yaml:364-366`；`T/src/picture_tool/utils/onnx_exporter.py:168-173` |
 
 ### 部署關卡
@@ -298,7 +299,8 @@
 | LIF-14 | 預訓練 backbone 權重隨訓練 repo 附上（Git LFS），用 `--pre-trained` 訓練 PatchCore／PaDiM 前先填入 Hugging Face 快取，離線也能訓練；檔案缺少、只是 LFS 指標或 SHA-256 不符時停止並說明處理方式，不會改用隨機 backbone。PatchCore 預設 layer2+layer3 | `timm/resnet18.a1_in1k`，revision `491b427b`，Apache-2.0 | 已實作（training 0.6.0） | `T/src/picture_tool/train/pretrained_weights.py`；`T/pre_trained/huggingface/` |
 | LIF-15 | anomalib 訓練可重現：建立 datamodule 與模型前，用設定的 `seed` 固定 Python、numpy、torch 的亂數（PatchCore 記憶庫的隨機起點、隨機投影、未預訓練 backbone 的初始值），同一批影像訓練兩次得到同一個模型；`seed: null` 時發出警告。換一批影像訓練，門檻位置仍會移動，所以部署前仍要驗收重播（LIF-08） | `seed` 預設 42 | 已實作（training 0.6.1） | `T/src/picture_tool/train/anomalib_trainer.py:299,329-352`；`T/tests/test_anomalib_real_stack.py:139` |
 | LIF-10 | 自動訓練：repo 出貨的設定必須是停用；站上可以在本機自行啟用 | 出貨設定為 `enabled: false` | 停用 | `T/configs/autonomous_training.yaml:14`；`T/tests/test_autotrain_config.py:88-98` |
-| LIF-11 | 自動訓練的升版條件：mAP50 不退步、整體指標退步 ≤ 0.02、漏檢不增加，而且必須通過黃金樣本集 | 結果只會是「升版候選」或「拒絕」，永遠不會自動部署 | 已實作 | `T/src/picture_tool/autotrain/promotion.py:55-254`；`T/src/picture_tool/autotrain/trainer.py:61` |
+| LIF-11 | 自動訓練的升版條件：mAP50 不退步、整體指標退步 ≤ 0.02、漏檢不增加，而且必須通過黃金樣本集 | 結果只會是「升版候選」或「拒絕」，永遠不會自動部署；也沒有把升版候選帶過部署驗收重播的入口，2026-12-17 決定維持只出報告、不在站上排程（目前沒有人放資料進 inbox） | 已實作 | `T/src/picture_tool/autotrain/promotion.py:55-254`；`T/src/picture_tool/autotrain/trainer.py:61` |
+| LIF-17 | 自動訓練的 cycle 切好資料集版本後失敗或卡住（`BLOCKED`）時不自動重試（失敗的候選是終態，每次重試都會多複製一份資料集版本）；之後每次執行都列為 `unresolved` 並以離開碼 1 結束，直到修好原因後用 `run_autotrain.bat --retry-failed` 開新的 cycle，或有新的標註進來 | — | 已實作（training 0.6.2） | `T/src/picture_tool/autotrain/runner.py:134-142,220-233,376-409`；`T/tests/test_autotrain_runner.py:366-452` |
 
 ---
 
@@ -354,6 +356,11 @@
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2230-2244` |
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
+
+### 已解決（2026-12-17，training 0.6.2）
+
+- **框貼著影像邊緣時，YOLO 資料擴增整步失敗**（training #46，見 LIF-16）：標註只寫到小數 6 位，貼邊的框換算後超出影像約 5e-7，albumentations 一律拒絕，訓練跟著停止。操作員補訓走同一步；本機 10,824 個真實標註檔裡只有 golden v1 的 3 個框會踩到，而 golden 不做資料擴增，所以還沒發生過。2026-12-16 在自動訓練沙盒用公開資料集實際觸發。
+- **自動訓練的 cycle 失敗後不再出聲**（training #46，見 LIF-17）：cycle 切好資料集版本後失敗，那批標註已在版本裡、不再算新資料，之後每次執行都說「沒有要訓練的」並以 0 結束，標註從此沒有被評估。驗證：公開資料沙盒中正確的一批得到升版候選、標錯的一批被拒；Cable1/A 複本以出貨設定 1305 秒跑完，只被 golden 擋下（新模型重學的是現役模型自己的資料，本來就不預期升版）。
 
 ### 已解決（2026-12-07，training 0.6.1）
 
