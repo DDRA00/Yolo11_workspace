@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.1.2**（main `47362df`）· training **0.6.2**（main `4f3a146`） |
+| 基準版本 | inference **2.1.2**（main `7d40f9b`）· training **0.6.3**（main `7ec1751`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -356,6 +356,10 @@
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2230-2244` |
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
+
+### 已解決（2026-12-17，training 0.6.3）
+
+- **站上 YOLO 訓練的結果存到評估找不到的地方，補訓可能把現役模型當成新模型重新部署**（training #49）：2026-10-19 鎖定的 ultralytics 8.3.253 會把多層的相對專案路徑放到 `runs/detect/` 底下，所以 `runs/<產品>/<區域>` 的訓練寫到 `runs/detect/runs/<產品>/<區域>/train`，評估、部署、重試卻到 `runs/<產品>/<區域>/train*` 找最新的權重。新產品因此在評估失敗；唯讀重現顯示 Cable1/A 補訓會選到 `runs/Cable1/A/train10`（2026-07-27，現役 v1.0.6）並部署。10-19 之後站上沒有補訓過。修正後交給 ultralytics 的專案路徑一律是絕對路徑。2026-12-17 在沙盒以「新模型」流程導入新產品 DemoPCB/A 時發現，修正後同一流程部署 v1.0.0，工位重播 2 張實拍 PASS、2 張合成缺件 DETECTION_FAIL。仍未處理：評估與部署仍以修改時間找權重；交接檔驗證失敗時工作會停在排隊中、程序靜默結束；站上沒有替新產品收集照片的「只拍照」功能。
 
 ### 已解決（2026-12-17，training 0.6.2）
 
