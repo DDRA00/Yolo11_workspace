@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.1.2**（main `7d40f9b`）· training **0.6.3**（main `7ec1751`） |
+| 基準版本 | inference **2.1.3**（main `3608b15`）· training **0.6.3**（main `7ec1751`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -65,7 +65,7 @@
 > 站上啟用中的檢測發版是 `inspection-v1.0.10`。它的啟用模式是 **RISK_ACCEPTED（接受風險）**，發版本身的狀態是 DRAFT。這個發版把 Cable1/A 固定在三樣東西上：v1.0.6 的設定快照、一份顏色基準、顏色修訂 color-v1.0.3。
 > 所以現場行為以快照為準。例如重複框過濾在快照裡設為 `suppress`（刪除），但目前的 config.yaml 寫的是 `report_only`（只回報）。
 > 另外，發版編號沒有寫進任何檢測紀錄。
-> 出處：`station_data/.inspection_releases/active`；`I/core/detection_system.py:552-595`；`I/core/services/inspection_release_store.py:82-111`
+> 出處：`station_data/.inspection_releases/active`；`I/core/detection_system.py:558-601`；`I/core/services/inspection_release_store.py:82-111`
 
 | 產品／區域 | 模型權重 | conf／iou | 判定步驟 | 預期物件 |
 |---|---|---|---|---|
@@ -122,7 +122,7 @@
 6. **彙整（finalize）**：任一訊號失敗就判 `DETECTION_FAIL`，否則判 `PASS`。彙整會重新計算一次，所以前面暫時標記的 NG 也可能被清除。
 7. **存檔**：寫入影像、紀錄和資料庫。存檔失敗時，整筆改判 `ERROR`。
 
-出處：`I/core/detection_system.py:1211-1396`；`I/core/pipeline/finalize.py:73-127`；`I/core/pipeline/steps.py:546-625`
+出處：`I/core/detection_system.py:1218-1403`；`I/core/pipeline/finalize.py:73-127`；`I/core/pipeline/steps.py:546-625`
 
 ### 判定結果
 
@@ -188,7 +188,7 @@
 | 編號 | 規格 | 值 | 狀態 | 出處 |
 |---|---|---|---|---|
 | OPS-01 | 相機：開啟第一台偵測到的海康 GigE 或 USB3 相機（獨占），連續取像，沒有硬體觸發 | 3072×2048、BayerRG8 | 已實作 | `I/camera/MVS_camera_control.py:117,298-353` |
-| OPS-02 | 曝光：關閉自動曝光。每次檢測前套用該模型的曝光值，值有變才重設並等待穩定 | Cable1/A 曝光 22397 µs、增益 23 | 已實作 | `I/core/detection_system.py:647-789` |
+| OPS-02 | 曝光：關閉自動曝光。每次檢測前套用該模型的曝光值，值有變才重設並等待穩定：等 0.1 秒、清除相機緩衝，再一律丟掉 3 張（2.1.3 起；之前清除成功就不丟，換曝光後的第一張仍是舊曝光） | Cable1/A 曝光 22397 µs、增益 23 | 已實作 | `I/core/detection_system.py:653-796` |
 | OPS-03 | 程式沒有控制的相機參數 | 白平衡、Gamma、自動增益、黑階、幀率 | 待決定 | 非廠商程式中都找不到引用 |
 | OPS-04 | 開線校正：相機就緒時**不會**自動校正。相機就緒、產品選定後跳出「開線校正」視窗；操作員確認治具上是黃金樣本後，才依亮度目標值調整 LED 與曝光。結果只在這次相機連線有效，換產品或相機重連就作廢。狀態為 NEEDS_TARGET、PENDING、RUNNING、FAILED 時擋下相機檢測（用存檔圖片檢測不擋）；工程 PIN 可「工程略過」，改用設定檔的曝光檢測。2.1.0 起站點沒有亮度目標值時也擋（NEEDS_TARGET，頂端顯示「開線：未設目標亮度」）：工程按「設定目標亮度（需 PIN）」開光源校正視窗，在黃金樣本上存下目標後，才進入一般開線校正；目標不取自當下畫面。2.1.0 之前這類站點不擋，直接用設定檔或全域預設的曝光 | Cable1/A 目標 46.0 ± 1.0；LED、PCBA1 沒有目標，2.1.0 後第一次用相機檢測要工程設定 | 已實作 | `I/app/gui/line_start_state.py`；`I/app/gui/line_start_handler.py`；`I/core/services/auto_calibrator.py` |
 | OPS-05 | 相機斷線：連續失敗 5 次就判定斷線 | 自動重連次數設為 0，也就是不會自動重連 | 停用 | `I/core/config.py:157-159` |
@@ -337,7 +337,7 @@
 
 | 編號 | 等級 | 落差 | 出處 |
 |---|---|---|---|
-| GAP-01 | **高** | Cable1/A 執行的是「接受風險」模式的草稿發版。檢測紀錄、資料庫、Excel 都沒有記錄發版編號，事後查不出某筆結果是用哪個發版判的 | `I/core/detection_system.py:1379` |
+| GAP-01 | **高** | Cable1/A 執行的是「接受風險」模式的草稿發版。檢測紀錄、資料庫、Excel 都沒有記錄發版編號，事後查不出某筆結果是用哪個發版判的 | `I/core/detection_system.py:1386` |
 | GAP-02 | 已解決 | ~~顏色模型或 anomalib 權重遺失時，系統只發警告，關掉該項檢查後繼續判定（fail-open）~~ 2.0.0 起改為 ERROR，見下方「已解決（2026-12-03）」 | `I/core/config_validation.py:98-124` |
 | GAP-03 | **高** | LED 沒有數量檢查，多一顆同色 LED 會判 PASS | `I/models/LED/*/yolo/config.yaml` |
 | GAP-04 | **高** | 操作員用 LabelImg 補的標註，可能因為檔名前綴不同，無法升級成訓練資料：LabelImg 存的是帶前綴的檔名，晉升只讀不帶前綴的標註檔，sidecar 對帳只掃標註工作資料夾。這個問題出現後，還沒有實際交接觸發過 | `T/src/picture_tool/pending_annotations.py:643-649,299-304` |
@@ -356,6 +356,10 @@
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2230-2244` |
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
+
+### 已解決（2026-12-18，inference 2.1.3）
+
+- **相機設定改變後的第一次檢測，用的是仍在舊設定下曝光的畫面**（inference #93，見 OPS-02）：套用新的曝光或增益後，工位等 0.1 秒並清除 SDK 緩衝，並以為清除成功就夠了；但相機是連續取像，設定改變時正在曝光的畫面會在清除之後才送到。在工位相機上走真實程式路徑量測（51170 ↔ 21453 µs，12 次切換）：下一張是舊曝光 12/12，再下一張 11/12，第三張 0/12。切換到相機設定不同的產品、中間沒有做開線校正時就會發生。現在清除後一律再丟 3 張，第一張為新曝光 12/12，該次檢測多約 0.2 秒。2026-12-18 做「只拍照」功能時發現。仍未處理：開線校正的自動調光改曝光後只等 0.2 秒、丟 1 張就量亮度，同樣量測下 12 次切換中有 5 次量到的仍是舊曝光（`I/core/services/calibration_session.py:202-206`）。
 
 ### 已解決（2026-12-17，training 0.6.3）
 
