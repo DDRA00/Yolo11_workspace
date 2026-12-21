@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.2.1**（main `f606f3b`，含未切版的 #100、#101）· training **0.6.4**（main `ac6a0c0`） |
+| 基準版本 | inference **2.2.2**（main `da74c3c`）· training **0.6.4**（main `ac6a0c0`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -190,7 +190,7 @@
 | OPS-01 | 相機：開啟第一台偵測到的海康 GigE 或 USB3 相機（獨占），連續取像，沒有硬體觸發 | 3072×2048、BayerRG8 | 已實作 | `I/camera/MVS_camera_control.py:117,298-353` |
 | OPS-02 | 曝光：關閉自動曝光。每次檢測前套用該模型的曝光值，值有變才重設並等待穩定：等 0.1 秒、清除相機緩衝，再一律丟掉 3 張（2.1.3 起；之前清除成功就不丟，換曝光後的第一張仍是舊曝光） | Cable1/A 曝光 22397 µs、增益 23 | 已實作 | `I/core/detection_system.py:650-806` |
 | OPS-03 | 程式沒有控制的相機參數 | 白平衡、Gamma、自動增益、黑階、幀率 | 待決定 | 非廠商程式中都找不到引用 |
-| OPS-04 | 開線校正：相機就緒時**不會**自動校正。相機就緒、產品選定後跳出「開線校正」視窗；操作員確認治具上是黃金樣本後，才依亮度目標值調整 LED 與曝光。結果只在這次相機連線有效，換產品或相機重連就作廢。狀態為 NEEDS_TARGET、PENDING、RUNNING、FAILED 時擋下相機檢測（用存檔圖片檢測不擋）；工程 PIN 可「工程略過」，改用設定檔的曝光檢測。2.1.0 起站點沒有亮度目標值時也擋（NEEDS_TARGET，頂端顯示「開線：未設目標亮度」）：工程按「設定目標亮度（需 PIN）」開光源校正視窗，在黃金樣本上存下目標後，才進入一般開線校正；目標不取自當下畫面。2.1.0 之前這類站點不擋，直接用設定檔或全域預設的曝光。2.2.0 起，用新模型「用相機拍」拍照的新產品，照片是在目標亮度下拍的，部署後新模型頁把目標寫入它的設定檔，第一次開線不會停在 NEEDS_TARGET。2.2.1 起，自動調光每改一次曝光，先等待、清除相機緩衝、丟 3 張再量亮度（之前只等 0.2 秒、丟 1 張，12 次中 5 次量到舊曝光，曾停在範圍外） | Cable1/A 目標 46.0 ± 1.0；LED、PCBA1 沒有目標，2.1.0 後第一次用相機檢測要工程設定；新產品預設 46.0 ± 1.0 | 已實作 | `I/app/gui/line_start_state.py`；`I/app/gui/line_start_handler.py`；`I/core/services/auto_calibrator.py`；`I/core/services/camera_settle.py` |
+| OPS-04 | 開線校正：相機就緒時**不會**自動校正。相機就緒、產品選定後跳出「開線校正」視窗；操作員確認治具上是黃金樣本後，才依亮度目標值調整 LED 與曝光。結果只在這次相機連線有效，換產品或相機重連就作廢。狀態為 NEEDS_TARGET、PENDING、RUNNING、FAILED 時擋下相機檢測（用存檔圖片檢測不擋）；工程 PIN 可「工程略過」，改用設定檔的曝光檢測。2.1.0 起站點沒有亮度目標值時也擋（NEEDS_TARGET，頂端顯示「開線：未設目標亮度」）：工程按「設定目標亮度（需 PIN）」開光源校正視窗，在黃金樣本上存下目標後，才進入一般開線校正；目標不取自當下畫面。2.1.0 之前這類站點不擋，直接用設定檔或全域預設的曝光。2.2.0 起，用新模型「用相機拍」拍照的新產品，照片是在目標亮度下拍的，部署後新模型頁把目標寫入它的設定檔，第一次開線不會停在 NEEDS_TARGET。2.2.1 起，自動調光每改一次曝光，先等待、清除相機緩衝、丟 3 張再量亮度（之前只等 0.2 秒、丟 1 張，12 次中 5 次量到舊曝光，曾停在範圍外）。2.2.2 起，沒有目標的產品打開光源校正時預設帶入 46 ± 1（之前是 128 ± 4） | Cable1/A 目標 46.0 ± 1.0；LED、PCBA1 沒有目標，2.1.0 後第一次用相機檢測要工程設定；新產品預設 46.0 ± 1.0 | 已實作 | `I/app/gui/line_start_state.py`；`I/app/gui/line_start_handler.py`；`I/core/services/auto_calibrator.py`；`I/core/services/camera_settle.py` |
 | OPS-05 | 相機斷線：連續失敗 5 次就判定斷線 | 自動重連次數設為 0，也就是不會自動重連 | 停用 | `I/core/config.py:157-159` |
 | OPS-06 | LED 光源控制：透過序列埠 | 115200 baud，每 30 秒送一次保持連線 | 已實作 | `I/core/services/light_controller.py` |
 
@@ -357,7 +357,9 @@
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
 
-### 已解決（2026-12-21，training 0.6.4；inference #100、#101 未切版）
+### 已解決（2026-12-21，inference 2.2.2；training 0.6.4）
+
+- **沒有目標亮度的產品，光源校正預設帶入 128 ± 4**（inference #102，見 OPS-04）：開線校正的「設定目標亮度（需 PIN）」對這類產品（LED、PCBA1、沒用相機拍照的新產品）開的就是光源校正視窗，照預設按「自動校正」會把第一個目標定在過曝的亮度（本站唯一驗證過的目標是 Cable1/A 的 46 ± 1）。現在帶入 46 ± 1（和「用相機拍」的新產品預設同一個值），並以橘色提示說明來源與存檔方式；已經有目標的產品不變。工程 2026-12-21 在工位試用。
 
 - **訓練端在接手前就停下時，工作永遠停在「等待處理」**（training #53，見 §8 工作狀態檔）：推論建立工作時把 `status.json` 寫成 `queued`，在訓練視窗讀進交接檔之前沒有人再寫它；`queued` 的工作沒有記錄訓練行程，推論端的行程存活檢查也無從觸發。交接檔沒通過檢查時，錯誤只寫進看不到的視窗 log，背景程序以 0 結束；啟動器的環境檢查失敗或接手前當掉，工作上完全沒有痕跡。補訓和新模型都會發生。現在三種情況都把工作改成「失敗」並寫明原因（`T/src/picture_tool/operator_job.py` 的 `fail_unloadable_job`，只認 `.operator_handoff/jobs/<id>/` 底下記錄同一個工作的狀態檔，只取代 `queued`／`failed`／`cancelled`／`waiting_feedback`）；啟動器改判「結束碼不是 0」（原本 `if errorlevel 1` 把原生當掉的負數結束碼當成成功）。沙盒照推論端的方式啟動真的啟動器：epochs 10 的交接檔修正前結束碼 0、停在 `queued`，修正後結束碼 1、`failed`，推論端工作清單顯示「失敗」與原因；正常交接檔照常部署。工程手冊第 9 節列出三種訊息與處置（inference #101）。仍未處理：找不到 Python 或載入不了 `picture_tool` 時無法標記；修正前就卡在排隊中的工作要重新送出或重試。
 - **跑測試會佔住工位相機**（inference #100，只改測試）：`TestDetectionSystemIntegration` 的 24 個測試先以「啟動相機」建立 `DetectionSystem` 再換成假相機，在工位上每個都會走真的海康 SDK，相機沒人用時會獨占打開它。現在這組測試不啟動相機，`I/tests/conftest.py` 對所有測試強制 `YOLO11_CAMERA_MOCK=1`，真的 SDK 若已先載入就拒絕執行。記錄每個測試呼叫的 SDK：修正前 24 個測試呼叫 `MV_CC_EnumDevices`，修正後 0 個。跑測試不必再先關掉檢測程式。
