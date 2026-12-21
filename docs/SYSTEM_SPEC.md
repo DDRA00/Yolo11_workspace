@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.2.1**（main `5fe4d53`）· training **0.6.3**（main `7ec1751`） |
+| 基準版本 | inference **2.2.1**（main `f606f3b`，含未切版的 #100、#101）· training **0.6.4**（main `ac6a0c0`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -312,7 +312,7 @@
 |---|---|---|
 | `workspace.yaml` | 兩邊讀取 | 訓練資料、推論模型、站點資料、檢測結果四個路徑 |
 | 交接 JSON | 推論 → 訓練 | schema 6，綁定上述四個路徑、樣本清單、類別順序雜湊；`job_kind` 為 `retrain` 或 `new_model` |
-| 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；訓練行程接手後是唯一寫入者 | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線 |
+| 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；之後只有訓練端寫入：訓練行程接手後是唯一寫入者，接手前就停下時由訓練視窗或啟動器把工作標為失敗（training 0.6.4） | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線 |
 | 取消請求 | 推論 → 訓練 | 同目錄的 `control.json`，只由推論寫入（`I/tools/operator_job_control.py`），訓練端心跳時讀取；推論不改 `status.json` |
 | 訓練啟動器 | 推論 → 訓練 | `open_operator_training.bat <handoff> --background`（背景執行補訓或新模型工作）、`--open`（開啟訓練工具）、`--label <request.json>`（新模型頁開 LabelImg，結束碼回傳給推論端）；`I/app/gui/training_launcher.py` |
 | 站點 YOLO 目錄 | 訓練 → 推論 | `config.yaml`、`deployment_manifest.yaml`（schema 2）、`weights/`、`versions/` |
@@ -356,6 +356,11 @@
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2246-2260` |
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
+
+### 已解決（2026-12-21，training 0.6.4；inference #100、#101 未切版）
+
+- **訓練端在接手前就停下時，工作永遠停在「等待處理」**（training #53，見 §8 工作狀態檔）：推論建立工作時把 `status.json` 寫成 `queued`，在訓練視窗讀進交接檔之前沒有人再寫它；`queued` 的工作沒有記錄訓練行程，推論端的行程存活檢查也無從觸發。交接檔沒通過檢查時，錯誤只寫進看不到的視窗 log，背景程序以 0 結束；啟動器的環境檢查失敗或接手前當掉，工作上完全沒有痕跡。補訓和新模型都會發生。現在三種情況都把工作改成「失敗」並寫明原因（`T/src/picture_tool/operator_job.py` 的 `fail_unloadable_job`，只認 `.operator_handoff/jobs/<id>/` 底下記錄同一個工作的狀態檔，只取代 `queued`／`failed`／`cancelled`／`waiting_feedback`）；啟動器改判「結束碼不是 0」（原本 `if errorlevel 1` 把原生當掉的負數結束碼當成成功）。沙盒照推論端的方式啟動真的啟動器：epochs 10 的交接檔修正前結束碼 0、停在 `queued`，修正後結束碼 1、`failed`，推論端工作清單顯示「失敗」與原因；正常交接檔照常部署。工程手冊第 9 節列出三種訊息與處置（inference #101）。仍未處理：找不到 Python 或載入不了 `picture_tool` 時無法標記；修正前就卡在排隊中的工作要重新送出或重試。
+- **跑測試會佔住工位相機**（inference #100，只改測試）：`TestDetectionSystemIntegration` 的 24 個測試先以「啟動相機」建立 `DetectionSystem` 再換成假相機，在工位上每個都會走真的海康 SDK，相機沒人用時會獨占打開它。現在這組測試不啟動相機，`I/tests/conftest.py` 對所有測試強制 `YOLO11_CAMERA_MOCK=1`，真的 SDK 若已先載入就拒絕執行。記錄每個測試呼叫的 SDK：修正前 24 個測試呼叫 `MV_CC_EnumDevices`，修正後 0 個。跑測試不必再先關掉檢測程式。
 
 ### 已解決（2026-12-18，inference 2.2.1）
 
