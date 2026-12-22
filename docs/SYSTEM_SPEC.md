@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.2.2**（main `da74c3c`）· training **0.6.4**（main `ac6a0c0`） |
+| 基準版本 | inference **2.3.0**（main `d7f7654`）· training **0.7.0**（main `04996f4`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -249,11 +249,11 @@
 | 編號 | 規格 | 值 | 狀態 | 出處 |
 |---|---|---|---|---|
 | LIF-01 | 推論站交給訓練的交接檔：路徑必須指向 workspace.yaml 定義的位置，樣本與類別必須互相對得上。`job_kind` 為 `retrain`（補訓，預設）或 `new_model`（新模型，必須是 schema 6，資料在 `new_models/<job_id>/`） | schema 6（訓練端接受 1–6） | 已實作 | `T/src/picture_tool/gui/operator_handoff.py:426-718` |
-| LIF-02 | 資料切分：同一張原圖的增強版本不會分散到訓練、驗證、測試不同組；內容相同但標註不同時直接報錯 | 0.7／0.15／0.15 | 已實作 | `T/src/picture_tool/split/dataset_splitter.py:29-71` |
-| LIF-03 | 分層切分（stratified）：需要的套件不在 lockfile 裡，所以實際上一律用固定種子隨機切分 | 設定為 true，但沒有效果 | 無作用 | `T/src/picture_tool/split/dataset_splitter.py:11-15` |
+| LIF-02 | 資料切分：同一張原圖的增強版本不會分散到訓練、驗證、測試不同組；內容相同但標註不同時直接報錯。每組的原圖數用同一個分組規則（去掉 `_aug_N`）從 `training_provenance.json` 算出，評估結果與報告都寫原圖數，不只寫含增強的張數（training 0.7.0）。分不出兩張原圖是不是同一片板子 | 0.7／0.15／0.15 | 已實作 | `T/src/picture_tool/split/dataset_splitter.py:30-72,101-138` |
+| LIF-03 | 分層切分（stratified）：需要的套件不在 lockfile 裡，所以實際上一律用固定種子隨機切分 | 設定為 true，但沒有效果 | 無作用 | `T/src/picture_tool/split/dataset_splitter.py:12-16` |
 | LIF-04 | 操作員補訓的資料下限 | 每個類別 ≥ 5 個實例；圖片數：訓練 3、驗證 5、測試 10 | 已實作 | `T/src/picture_tool/gui/operator_handoff.py:42-45,1307-1335` |
 | LIF-05 | 補訓參數：從現役模型接著訓練，凍結前 10 層，用 AdamW；只做不影響顏色的資料增強（不調色相、不翻轉） | epochs 20–300、imgsz 640、batch 8 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:20-106` |
-| LIF-12 | 新模型參數（`job_kind: new_model`）：從通用預訓練權重重新訓練，不凍結任何層，學習率與優化器用 Ultralytics 預設；仍不調色相、飽和度、明度，不左右翻轉；類別以交接檔為準，不強制任何圖片進訓練組 | `models/yolo11n.pt`；推論端送出前至少 20 張已標註圖片 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:68-98`；`T/src/picture_tool/gui/operator_handoff.py:1117-1176`；`I/core/services/new_model_job.py:47` |
+| LIF-12 | 新模型參數（`job_kind: new_model`）：從通用預訓練權重重新訓練，不凍結任何層，學習率與優化器用 Ultralytics 預設；仍不調色相、飽和度、明度，不左右翻轉；類別以交接檔為準，不強制任何圖片進訓練組；評估通過後不自動部署，等工程同意（見 §7「新模型要工程同意才部署」） | `models/yolo11n.pt`；推論端送出前至少 20 張已標註圖片 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:68-98`；`T/src/picture_tool/gui/operator_handoff.py:1117-1176`；`I/core/services/new_model_job.py:47` |
 | LIF-16 | YOLO 資料擴增讀標註時，框超出影像邊緣在容許值以內視為四捨五入（標註只寫到小數 6 位，貼邊的框會超出約 1e-6），裁回邊緣且只重算超出的那一軸；超出更多時停止，錯誤訊息寫明標註檔與行號。操作員補訓與自動訓練走同一步 | 容許 1e-3（640 px 下 0.64 px） | 已實作（training 0.6.2） | `T/src/picture_tool/augment/yolo_data_augmentor.py:43-101,379`；`T/tests/test_yolo_augmentation_edge_boxes.py` |
 | LIF-06 | 匯出 ONNX：固定 opset 19，跟站上所有現役模型一致；匯出後用 onnxruntime 做冒煙測試 | opset 只是設定值，沒有驗證匯出結果是否真的是 19 | 無作用 | `T/configs/default_pipeline.yaml:364-366`；`T/src/picture_tool/utils/onnx_exporter.py:168-173` |
 
@@ -274,6 +274,26 @@
 
 **新產品例外**（`new_model` 工作）：站上沒有部署中模型時，關卡 1 只看絕對下限，不做退步比較；產品還沒有驗收資料時，關卡 5 改為選用（有驗收資料就照常強制）。站點已啟用位置檢測時，新模型在訓練前就被拒絕。站上沒有設定的新產品，第一次部署的偵測設定只做數量檢查，預期項目由標註推算。
 出處：`T/src/picture_tool/gui/operator_handoff.py:1355-1371,1423-1442,1508-1569`
+
+**評估結果檔**：關卡 1 的結果寫在 run 資料夾的 `evaluation_gate.json`。內容有：
+- 判定的是哪一份權重（路徑與 sha256）；
+- 切分、信心門檻與各項門檻值；
+- 各類別的 precision／recall／mAP；
+- 評估那一組的總張數 `evaluated_images` 與原圖數 `evaluated_originals`（training 0.7.0 起）。
+
+部署（含補訓）只讀其中的 `passed`，不比對要部署的權重是不是評估的那一份；只有新模型的同意流程（見下）會核對 sha256。
+出處：`T/src/picture_tool/eval/yolo_evaluator.py:146-153,239-250,260-345`；`T/src/picture_tool/tasks/deploy.py:882-895`
+
+**新模型要工程同意才部署**（training 0.7.0／inference 2.3.0）：
+1. **第一段：訓練與評估，不部署。** `new_model` 工作跑 `YOLO: train and evaluate`（增強、訓練、評估、報告）。關卡 1 通過時，訓練端把工作寫成 `awaiting_approval`，並在 `status.json` 記下候選：評估的權重與 sha256、run 資料夾、報告、評估結果。這時沒有程序在跑，也不持有站點鎖。關卡 1 沒過時照舊是失敗。
+2. **工程決定。** 推論端新模型頁列出：可以部署、各指標與門檻、最弱的類別、權重的 sha256 前幾碼、判斷用了幾張原圖，並可開完整報告。
+   - 「同意部署」需要 PIN，寫入 `control.json` 的 `approve_deploy`（指名 sha256），再啟動一次訓練程序。
+   - 「不部署」寫入 `decline_deploy`，訓練端不再執行。
+3. **第二段：只部署同意的那一份。** 訓練端把評估設定釘在候選權重上，只跑 `deploy`（`Pipeline.run(include_dependencies=False)`）。不收集相依任務，否則會重新訓練、部署另一份權重。關卡 3–6 在這一段照常檢查；關卡 1、2 的證據沿用評估當下的結果，同意時不重算。
+4. **拒絕的情況。** 同意的 sha256 和候選不同，或權重檔在評估後被改過，就不部署，工作標成失敗並寫明原因。沒有同意請求時，工作不動、繼續等待。
+
+補訓（`retrain`）不走這個流程，照舊「部署後在推論端驗收才上線」。
+出處：`T/src/picture_tool/operator_approval.py`；`T/src/picture_tool/gui/main_window.py:768-769,841-936`；`T/src/picture_tool/gui/workflows.py:49-52`；`T/src/picture_tool/pipeline/core.py:109-126`；`I/app/gui/new_model_page.py:1025-1070`；`I/app/gui/deploy_approval_view.py`；`I/tools/operator_job_control.py:93-178`
 
 全部關卡通過後，以交易方式寫入 `models/產品/區域/yolo/`。依序寫入：
 1. 帶版本號的權重
@@ -312,8 +332,8 @@
 |---|---|---|
 | `workspace.yaml` | 兩邊讀取 | 訓練資料、推論模型、站點資料、檢測結果四個路徑 |
 | 交接 JSON | 推論 → 訓練 | schema 6，綁定上述四個路徑、樣本清單、類別順序雜湊；`job_kind` 為 `retrain` 或 `new_model` |
-| 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；之後只有訓練端寫入：訓練行程接手後是唯一寫入者，接手前就停下時由訓練視窗或啟動器把工作標為失敗（training 0.6.4） | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線 |
-| 取消請求 | 推論 → 訓練 | 同目錄的 `control.json`，只由推論寫入（`I/tools/operator_job_control.py`），訓練端心跳時讀取；推論不改 `status.json` |
+| 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；之後只有訓練端寫入：訓練行程接手後是唯一寫入者，接手前就停下時由訓練視窗或啟動器把工作標為失敗（training 0.6.4） | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線。新模型評估通過時，訓練端寫 `awaiting_approval` 與 `candidate`（`weights`、`weights_sha256`、`run_dir`、`report`、`evaluation`，含 `evaluated_images`／`evaluated_originals`）。推論端顯示的「不部署」（`declined`）不寫進 `status.json`，是由 `awaiting_approval` 加上 `control.json` 的 `decline_deploy` 推出來的（training 0.7.0／inference 2.3.0） |
+| 取消與部署決定 | 推論 → 訓練 | 同目錄的 `control.json`，只由推論寫入（`I/tools/operator_job_control.py`），以 `request_id` 識別同一個請求；推論不改 `status.json`。`action` 有三種：`cancel`（訓練端心跳時讀取）；`approve_deploy`，附 `approved_weight_sha256`，只在新模型 `awaiting_approval` 時，訓練端在第二段開頭讀取；`decline_deploy`，只由推論端讀取 |
 | 訓練啟動器 | 推論 → 訓練 | `open_operator_training.bat <handoff> --background`（背景執行補訓或新模型工作）、`--open`（開啟訓練工具）、`--label <request.json>`（新模型頁開 LabelImg，結束碼回傳給推論端）；`I/app/gui/training_launcher.py` |
 | 站點 YOLO 目錄 | 訓練 → 推論 | `config.yaml`、`deployment_manifest.yaml`（schema 2）、`weights/`、`versions/` |
 | 站點 anomalib 目錄 | 訓練 → 推論 | `config.yaml`，內含相容性戳記（schema 2；training 0.5.0 起另含 `input_transform`） |
@@ -348,7 +368,7 @@
 | GAP-09 | 中 | 影像保存期限的自動清理從來沒有執行過，資料庫備份也從不清理，磁碟用量只會一直增加 | `I/core/services/inspection_maintenance.py` |
 | GAP-10 | 中 | 公司同步停用中，但待送佇列持續累積。一旦啟用，會一次送出全部歷史紀錄，包含自由輸入的失敗說明文字 | `I/core/services/inspection_repository.py:370-394` |
 | GAP-11 | 中 | PCBA1/A 缺槽補救檢查的結果被數量檢查覆蓋，到不了最終判定 | `I/core/pipeline/steps.py:422` |
-| GAP-12 | 中 | 評估關卡的結果檔沒有綁定權重雜湊，部署時只看「是否通過」 | `T/src/picture_tool/eval/yolo_evaluator.py:255-266` |
+| GAP-12 | 中（部分解決） | 評估關卡的結果檔現在記下判定的權重路徑與 sha256（training 0.7.0），新模型的同意部署會核對它（見 §7）。補訓的部署仍只看「是否通過」，不比對要部署的權重是不是評估的那一份 | `T/src/picture_tool/eval/yolo_evaluator.py:146-153`；`T/src/picture_tool/tasks/deploy.py:882-895` |
 | GAP-13 | 中 | 黑色的顏色門檻：訓練端是 0.45，推論端是 0.20。兩邊的一致性測試沒有涵蓋這個差異 | `T/…/color_verifier.py:241-249`；`I/core/stats_color_checker.py:51-58` |
 | GAP-14 | 中 | 光源校正（會改寫曝光和目標亮度）和自動觸發都不需要 PIN；PIN 也沒有閒置自動上鎖。2.1.0 起，產品沒有目標亮度時從開線校正視窗設定目標要 PIN，但選單的「燈光控制 → 光源校正」仍然不用 | `I/app/gui/calibration_handler.py:26-80` |
 | GAP-15 | 中 | 相機自動重連是關閉的；黃金樣本檢查不影響生產，只是建議 | `I/core/config.py:157-159` |
@@ -356,6 +376,31 @@
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2246-2260` |
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
+
+### 已解決（2026-12-22，inference 2.3.0；training 0.7.0）
+
+- **新模型評估通過就自己部署**（training #56、inference #104，見 §7「新模型要工程同意才部署」）
+  - 問題：關卡一通過，站上的模型就換掉了，沒有工程人員看過結果。補訓本來就有「部署後驗收才上線」，新產品沒有這一步。
+  - 修正：評估通過後停在 `awaiting_approval`，工程看過結果按「同意部署」，才只部署評估過的那份權重。
+  - 驗證：
+    - 沙盒（真的 Ultralytics 與 MLflow，照推論端方式啟動真的啟動器）：同意後 21 秒部署完成，部署的 sha256 與同意的相同。
+    - 工程 2026-12-21 在工位試用：先不部署，再同意，同樣 21 秒、sha256 相符。
+    - 同意的權重不同、權重被改過、沒有同意請求這三種拒絕情況，只有單元測試。
+  - 仍未處理：還沒在真的工位用真產品跑過；補訓那一半見 GAP-12。
+- **評估張數把增強圖算成獨立證據**（training #56、inference #104，見 LIF-02）
+  - 問題：TrialPCB 的報告寫 `test=99`，實際是 10 張照片各帶約 9 張增強圖。增強圖跟原圖在同一組，不是獨立證據，「可部署」的判斷看起來比實際更有根據。
+  - 修正：評估結果、報告與同意摘要都寫出評估用了幾張原圖，並說明原圖拍自幾片板子系統無法確認。
+  - 驗證：
+    - 沙盒 M2Check 回報 102 張／10 張原圖，與從 provenance 獨立重算相同。
+    - 2026-12-21 查核兩次沙盒訓練：訓練、驗證、測試三組的原圖互不重疊。
+  - 仍未處理：同一片板子的兩張照片分到不同組時系統偵測不到。2026-12-21 決定不做影像相似度比對，也不記板號，由報告說明、拍照提示（下一條）與工位驗收補足。
+- **拍照與挑圖沒有說要用不同的板子**（inference #104）
+  - 問題：用相機拍只有一行灰字「一片板子拍一張」，沒說板子不夠時怎麼辦、為什麼要這樣；從電腦挑圖完全沒有提示。
+  - 修正：
+    - 用相機拍：提示改成拍照按鈕上方的藍框，寫明最好每張換一片板子；板子不夠時，同一片要拿起來重新放再拍；同一片拍太多張，報告的分數會比上線後實際的好。
+    - 新模型第 2 步：加一行同樣意思的提示。
+    - 只改文字，不擋拍、不計數。
+  - 驗證：工程 2026-12-22 在工位試用。
 
 ### 已解決（2026-12-21，inference 2.2.2；training 0.6.4）
 
