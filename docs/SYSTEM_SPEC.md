@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.3.0**（main `d7f7654`）· training **0.7.0**（main `04996f4`） |
+| 基準版本 | inference **2.3.0**（main `a37fa38`，2.3.0 之後只多了文件）· training **0.7.1**（main `3a201d9`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -282,7 +282,7 @@
 - 評估那一組的總張數 `evaluated_images` 與原圖數 `evaluated_originals`（training 0.7.0 起）。
 
 部署（含補訓）只讀其中的 `passed`，不比對要部署的權重是不是評估的那一份；只有新模型的同意流程（見下）會核對 sha256。
-出處：`T/src/picture_tool/eval/yolo_evaluator.py:146-153,239-250,260-345`；`T/src/picture_tool/tasks/deploy.py:882-895`
+出處：`T/src/picture_tool/eval/yolo_evaluator.py:146-153,239-250,260-345`；`T/src/picture_tool/tasks/deploy.py:886-899`
 
 **新模型要工程同意才部署**（training 0.7.0／inference 2.3.0）：
 1. **第一段：訓練與評估，不部署。** `new_model` 工作跑 `YOLO: train and evaluate`（增強、訓練、評估、報告）。關卡 1 通過時，訓練端把工作寫成 `awaiting_approval`，並在 `status.json` 記下候選：評估的權重與 sha256、run 資料夾、報告、評估結果。這時沒有程序在跑，也不持有站點鎖。關卡 1 沒過時照舊是失敗。
@@ -293,7 +293,7 @@
 4. **拒絕的情況。** 同意的 sha256 和候選不同，或權重檔在評估後被改過，就不部署，工作標成失敗並寫明原因。沒有同意請求時，工作不動、繼續等待。
 
 補訓（`retrain`）不走這個流程，照舊「部署後在推論端驗收才上線」。
-出處：`T/src/picture_tool/operator_approval.py`；`T/src/picture_tool/gui/main_window.py:768-769,841-936`；`T/src/picture_tool/gui/workflows.py:49-52`；`T/src/picture_tool/pipeline/core.py:109-126`；`I/app/gui/new_model_page.py:1025-1070`；`I/app/gui/deploy_approval_view.py`；`I/tools/operator_job_control.py:93-178`
+出處：`T/src/picture_tool/operator_approval.py`；`T/src/picture_tool/gui/main_window.py:788-789,862-958`；`T/src/picture_tool/gui/workflows.py:49-52`；`T/src/picture_tool/pipeline/core.py:109-126`；`I/app/gui/new_model_page.py:1025-1070`；`I/app/gui/deploy_approval_view.py`；`I/tools/operator_job_control.py:93-178`
 
 全部關卡通過後，以交易方式寫入 `models/產品/區域/yolo/`。依序寫入：
 1. 帶版本號的權重
@@ -303,7 +303,10 @@
 5. 最後才寫 config.yaml
 
 任何一步失敗都會整批回復。舊版本不會被刪除。
-出處：`T/src/picture_tool/tasks/deploy.py:466-573,1587-2305`
+出處：`T/src/picture_tool/tasks/deploy.py:470-577,1591-2317`
+
+**補訓的執行順序**（training 0.7.1）：lint → 增強 → 切分 → 訓練 → 評估 → 位置驗證 → 冒煙推論（`batch_inference`，新權重跑測試圖） → 品質彙整（`qc_summary`）→ 報告 → 部署。`deploy` 一律最後，部署前任一步失敗都不部署、站點不動；部署在關卡之後、開始寫入之前檢查停止要求，收到就不寫（`DeploymentCancelledError`），開始寫入後不中斷。之前 `deploy` 排在冒煙推論、品質彙整與報告之前。
+出處：`T/src/picture_tool/gui/workflows.py:24-48`（`TASK_DISPLAY_ORDER`）；`T/src/picture_tool/tasks/deploy.py:1911-1919`；`T/tests/test_workflow_task_order.py`
 
 **部署不等於上線**：deploy 只寫入 `models/`。產品有生效中的檢測發版時，產線讀的是發版固定的設定快照；推論端「工程控制台 → 模型補訓」會自動建立只換 YOLO 模型的候選發版（草稿），要在第 5 步（上線）啟用後，產線才會改用新模型。
 出處：`I/app/gui/retraining_flow_page.py:1-15`；`I/core/services/retrain_release_candidate.py`
@@ -332,7 +335,7 @@
 |---|---|---|
 | `workspace.yaml` | 兩邊讀取 | 訓練資料、推論模型、站點資料、檢測結果四個路徑 |
 | 交接 JSON | 推論 → 訓練 | schema 6，綁定上述四個路徑、樣本清單、類別順序雜湊；`job_kind` 為 `retrain` 或 `new_model` |
-| 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；之後只有訓練端寫入：訓練行程接手後是唯一寫入者，接手前就停下時由訓練視窗或啟動器把工作標為失敗（training 0.6.4） | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線。新模型評估通過時，訓練端寫 `awaiting_approval` 與 `candidate`（`weights`、`weights_sha256`、`run_dir`、`report`、`evaluation`，含 `evaluated_images`／`evaluated_originals`）。推論端顯示的「不部署」（`declined`）不寫進 `status.json`，是由 `awaiting_approval` 加上 `control.json` 的 `decline_deploy` 推出來的（training 0.7.0／inference 2.3.0） |
+| 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；之後只有訓練端寫入：訓練行程接手後是唯一寫入者，接手前就停下時由訓練視窗或啟動器把工作標為失敗（training 0.6.4） | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線。新模型評估通過時，訓練端寫 `awaiting_approval` 與 `candidate`（`weights`、`weights_sha256`、`run_dir`、`report`、`evaluation`，含 `evaluated_images`／`evaluated_originals`）。推論端顯示的「不部署」（`declined`）不寫進 `status.json`，是由 `awaiting_approval` 加上 `control.json` 的 `decline_deploy` 推出來的（training 0.7.0／inference 2.3.0）。工作的最終狀態由站點的部署清單決定（training 0.7.1，`T/src/picture_tool/operator_job.py:533` 的 `decide_operator_outcome`）：清單記錄了這筆工作、而且不是這次開始前就在的，才記 `deployed`；跑完卻沒有這樣的紀錄記 `failed`（「部署沒有留下屬於本工作的紀錄」）；開始寫入後才收到的停止記 `deployed` 並註明 |
 | 取消與部署決定 | 推論 → 訓練 | 同目錄的 `control.json`，只由推論寫入（`I/tools/operator_job_control.py`），以 `request_id` 識別同一個請求；推論不改 `status.json`。`action` 有三種：`cancel`（訓練端心跳時讀取）；`approve_deploy`，附 `approved_weight_sha256`，只在新模型 `awaiting_approval` 時，訓練端在第二段開頭讀取；`decline_deploy`，只由推論端讀取 |
 | 訓練啟動器 | 推論 → 訓練 | `open_operator_training.bat <handoff> --background`（背景執行補訓或新模型工作）、`--open`（開啟訓練工具）、`--label <request.json>`（新模型頁開 LabelImg，結束碼回傳給推論端）；`I/app/gui/training_launcher.py` |
 | 站點 YOLO 目錄 | 訓練 → 推論 | `config.yaml`、`deployment_manifest.yaml`（schema 2）、`weights/`、`versions/` |
@@ -376,6 +379,16 @@
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2246-2260` |
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
+| GAP-20 | 中 | 用「新模型」建的產品，站點設定沒有 `position_config`；模型補訓預設 `yolo_only` 要求位置檢測「明確關閉」，所以這類產品直接補訓會在訓練前被拒 | `T/src/picture_tool/gui/operator_handoff.py:1968-1972` |
+| GAP-21 | 中 | 補訓的類別一律與訓練設定 `configs/default_pipeline.yaml` 的 `class_names`（Cable1 的五個顏色）比對，顏色輸出設定也沿用它；訓練端不依產品切換設定。Cable1 以外的產品（LED、PCBA1、新模型建的產品）都無法補訓 | `T/src/picture_tool/gui/operator_handoff.py:1127-1137`；`T/configs/default_pipeline.yaml:258-263,347` |
+
+### 已解決（2026-12-22，training 0.7.1）
+
+- **補訓先部署、後做 QC**（training #59、#60，inference #106 只改文件，見 §7「補訓的執行順序」與 §8 工作狀態檔）：
+  - 問題：部署排在冒煙推論、品質彙整與報告之前（沙盒 12-17、12-21 的 `Resolved task order`）。冒煙推論擋不住部署；部署後的步驟失敗時工作記失敗，但站點已換模型；部署中停止記已停止；跑完卻沒有部署紀錄也記已部署。12-22 架構審查問題 1。
+  - 修正：部署排最後、寫入前檢查停止、最終狀態依站點部署清單；推論端看到的進度依實際順序遞增。
+  - 驗證：沙盒用真的啟動器跑 DemoPCB/A：順序最後是冒煙推論、品質彙整、報告、部署；冒煙推論失敗時部署沒有執行，站點 manifest 與 config.yaml 的雜湊不變；兩次補訓被部署關卡拒絕，記失敗並寫明原因；同意部署的新模型記已部署並帶版本。補訓本身的部署成功沒在沙盒走到（候選被關卡拒絕）。
+  - 仍未處理：熱重載會在工作中途換掉操作員設定（架構審查問題 2）；GAP-20、GAP-21。
 
 ### 已解決（2026-12-22，inference 2.3.0；training 0.7.0）
 
