@@ -51,7 +51,10 @@ jobs:
 
       - name: Require successful checks for the exact child revisions
         env:
-          SUBMODULE_CHECKS_TOKEN: ${{ secrets.SUBMODULE_CHECKS_TOKEN }}
+          # Without the optional secret (unset here, and never passed to
+          # Dependabot runs) use the job's own read-only token: unauthenticated
+          # calls share the runner IP's 60/hour limit and fail with HTTP 403.
+          SUBMODULE_CHECKS_TOKEN: ${{ secrets.SUBMODULE_CHECKS_TOKEN || github.token }}
         run: python scripts/verify_submodule_checks.py --root .
 
       - name: Install contract-test dependencies

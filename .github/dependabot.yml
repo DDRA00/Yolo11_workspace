@@ -34,4 +34,14 @@ updates:
     groups:
       python-ci:
         patterns: ["*"]
+        # Majors arrive one per PR so a breaking release can't hide in the group.
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 5
+    # numpy and opencv must match the station (the colour-agreement check runs
+    # on them). ruff and mypy must match the children's pinned quality tools:
+    # their lint ratchet baselines are counted with one ruff version.
+    ignore:
+      - dependency-name: "numpy"
+      - dependency-name: "opencv-python*"
+      - dependency-name: "ruff"
+      - dependency-name: "mypy"
