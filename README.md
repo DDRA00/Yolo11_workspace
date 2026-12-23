@@ -97,11 +97,15 @@ test, coverage, runtime, executable, and package gates.
 
 CI actions are pinned to immutable commit SHAs. Dependabot groups the scheduled
 GitHub Actions, Python dependency, and submodule updates so those pins remain
-maintainable.
+maintainable. The Python group takes minor and patch updates only; a major
+arrives as its own PR. numpy and opencv stay at the station's versions, and
+ruff and mypy at the children's pinned quality tools, so Dependabot ignores them.
 
-Configure the optional `SUBMODULE_CHECKS_TOKEN` Actions secret with read-only
-Checks access to both child repositories to raise the GitHub API rate limit.
-Public repositories also work without it, using GitHub's unauthenticated limit.
+The exact-SHA check reads the child repositories' checks through the GitHub API.
+It uses the optional `SUBMODULE_CHECKS_TOKEN` Actions secret when one is set,
+and otherwise the job's own read-only `GITHUB_TOKEN`. Dependabot runs never
+receive Actions secrets, so they always use the job token. Unauthenticated calls
+share the runner IP's limit and fail with HTTP 403.
 
 For an inference gitlink on a feature branch, the normal push and pull-request
 runs skip `Verified Windows executable`. Dispatch the child `CI` workflow on the
