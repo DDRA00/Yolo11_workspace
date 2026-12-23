@@ -1,4 +1,4 @@
-PyYAML==6.0.2
+PyYAML==6.0.5
 mypy==1.19.1
 # The color-conformance check re-runs both implementations against each other,
 # which needs the image stack. Pinned to the inference runtime's own versions so
@@ -6,9 +6,9 @@ mypy==1.19.1
 # the line. Headless because this job has no display.
 numpy==1.26.4
 opencv-python-headless==4.11.0.86
-pytest==9.0.3
-pytest-cov==7.0.0
+pytest==9.2.0
+pytest-cov==7.1.0
 ruff==0.14.10
-tqdm==4.67.1
+tqdm==4.70.2
 types-PyYAML==6.0.12.20250915
-types-requests==2.32.4.20260107
+types-requests==2.33.0.20261030
