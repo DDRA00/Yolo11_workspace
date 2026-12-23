@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.3.0**（main `a37fa38`，2.3.0 之後只多了文件）· training **0.7.1**（main `3a201d9`） |
+| 基準版本 | inference **2.4.0**（main `5251a7b`）· training **0.8.0**（main `95cd58e`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -248,13 +248,14 @@
 
 | 編號 | 規格 | 值 | 狀態 | 出處 |
 |---|---|---|---|---|
-| LIF-01 | 推論站交給訓練的交接檔：路徑必須指向 workspace.yaml 定義的位置，樣本與類別必須互相對得上。`job_kind` 為 `retrain`（補訓，預設）或 `new_model`（新模型，必須是 schema 6，資料在 `new_models/<job_id>/`） | schema 6（訓練端接受 1–6） | 已實作 | `T/src/picture_tool/gui/operator_handoff.py:426-718` |
+| LIF-01 | 推論站交給訓練的交接檔：路徑必須指向 workspace.yaml 定義的位置，樣本與類別必須互相對得上。`job_kind` 為 `retrain`（補訓，預設）或 `new_model`（新模型，必須是 schema ≥ 6，資料在 `new_models/<job_id>/`）。schema 7 起，站上已有設定的 target 帶 `station_rules`（產線規則與指紋，見 LIF-18） | schema 7（訓練端接受 1–7） | 已實作 | `T/src/picture_tool/gui/operator_handoff.py:426-718` |
 | LIF-02 | 資料切分：同一張原圖的增強版本不會分散到訓練、驗證、測試不同組；內容相同但標註不同時直接報錯。每組的原圖數用同一個分組規則（去掉 `_aug_N`）從 `training_provenance.json` 算出，評估結果與報告都寫原圖數，不只寫含增強的張數（training 0.7.0）。分不出兩張原圖是不是同一片板子 | 0.7／0.15／0.15 | 已實作 | `T/src/picture_tool/split/dataset_splitter.py:30-72,101-138` |
 | LIF-03 | 分層切分（stratified）：需要的套件不在 lockfile 裡，所以實際上一律用固定種子隨機切分 | 設定為 true，但沒有效果 | 無作用 | `T/src/picture_tool/split/dataset_splitter.py:12-16` |
 | LIF-04 | 操作員補訓的資料下限 | 每個類別 ≥ 5 個實例；圖片數：訓練 3、驗證 5、測試 10 | 已實作 | `T/src/picture_tool/gui/operator_handoff.py:42-45,1307-1335` |
 | LIF-05 | 補訓參數：從現役模型接著訓練，凍結前 10 層，用 AdamW；只做不影響顏色的資料增強（不調色相、不翻轉） | epochs 20–300、imgsz 640、batch 8 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:20-106` |
 | LIF-12 | 新模型參數（`job_kind: new_model`）：從通用預訓練權重重新訓練，不凍結任何層，學習率與優化器用 Ultralytics 預設；仍不調色相、飽和度、明度，不左右翻轉；類別以交接檔為準，不強制任何圖片進訓練組；評估通過後不自動部署，等工程同意（見 §7「新模型要工程同意才部署」） | `models/yolo11n.pt`；推論端送出前至少 20 張已標註圖片 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:68-98`；`T/src/picture_tool/gui/operator_handoff.py:1117-1176`；`I/core/services/new_model_job.py:47` |
 | LIF-16 | YOLO 資料擴增讀標註時，框超出影像邊緣在容許值以內視為四捨五入（標註只寫到小數 6 位，貼邊的框會超出約 1e-6），裁回邊緣且只重算超出的那一軸；超出更多時停止，錯誤訊息寫明標註檔與行號。操作員補訓與自動訓練走同一步 | 容許 1e-3（640 px 下 0.64 px） | 已實作（training 0.6.2） | `T/src/picture_tool/augment/yolo_data_augmentor.py:43-101,379`；`T/tests/test_yolo_augmentation_edge_boxes.py` |
+| LIF-18 | 補訓只換模型：推論端送出補訓（與現有產品的新模型）時，把產線實際在用的檢測規則（有生效發版時是發版快照加站點欄位，沒有時是 `config.yaml`）連同指紋寫進交接檔；訓練端類別一律取交接檔，部署以這份規則為底，只換 `weights`、`model_version`、`imgsz`、`current_product`、`current_area`、`position_config`，Gate 5 用同一份設定重播，評估用規則的 `conf_thres`。站上已有設定卻沒帶規則時拒絕（`station_rules_missing`），不退回訓練設定檔的規則。新產品同意部署後，推論端寫入 `position_config` 關閉。操作員工作把設定凍結成 `jobs/<id>/pipeline_config.yaml`，不熱重載 | 指紋：排序鍵的 JSON 之 sha256 | 已實作（inference 2.4.0、training 0.8.0） | `I/core/services/production_rules.py`；`T/src/picture_tool/station_rules.py`；`T/src/picture_tool/tasks/deploy.py`（`_compose_deploy_config`） |
 | LIF-06 | 匯出 ONNX：固定 opset 19，跟站上所有現役模型一致；匯出後用 onnxruntime 做冒煙測試 | opset 只是設定值，沒有驗證匯出結果是否真的是 19 | 無作用 | `T/configs/default_pipeline.yaml:364-366`；`T/src/picture_tool/utils/onnx_exporter.py:168-173` |
 
 ### 部署關卡
@@ -334,7 +335,7 @@
 | 合約 | 方向 | 內容 |
 |---|---|---|
 | `workspace.yaml` | 兩邊讀取 | 訓練資料、推論模型、站點資料、檢測結果四個路徑 |
-| 交接 JSON | 推論 → 訓練 | schema 6，綁定上述四個路徑、樣本清單、類別順序雜湊；`job_kind` 為 `retrain` 或 `new_model` |
+| 交接 JSON | 推論 → 訓練 | schema 7，綁定上述四個路徑、樣本清單、類別順序雜湊；`job_kind` 為 `retrain` 或 `new_model`；站上已有設定的 target 帶 `station_rules = {source, sha256, config}`（LIF-18）。指紋演算法兩邊相同，兩邊測試用同一組固定值 |
 | 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；之後只有訓練端寫入：訓練行程接手後是唯一寫入者，接手前就停下時由訓練視窗或啟動器把工作標為失敗（training 0.6.4） | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線。新模型評估通過時，訓練端寫 `awaiting_approval` 與 `candidate`（`weights`、`weights_sha256`、`run_dir`、`report`、`evaluation`，含 `evaluated_images`／`evaluated_originals`）。推論端顯示的「不部署」（`declined`）不寫進 `status.json`，是由 `awaiting_approval` 加上 `control.json` 的 `decline_deploy` 推出來的（training 0.7.0／inference 2.3.0）。工作的最終狀態由站點的部署清單決定（training 0.7.1，`T/src/picture_tool/operator_job.py:533` 的 `decide_operator_outcome`）：清單記錄了這筆工作、而且不是這次開始前就在的，才記 `deployed`；跑完卻沒有這樣的紀錄記 `failed`（「部署沒有留下屬於本工作的紀錄」）；開始寫入後才收到的停止記 `deployed` 並註明 |
 | 取消與部署決定 | 推論 → 訓練 | 同目錄的 `control.json`，只由推論寫入（`I/tools/operator_job_control.py`），以 `request_id` 識別同一個請求；推論不改 `status.json`。`action` 有三種：`cancel`（訓練端心跳時讀取）；`approve_deploy`，附 `approved_weight_sha256`，只在新模型 `awaiting_approval` 時，訓練端在第二段開頭讀取；`decline_deploy`，只由推論端讀取 |
 | 訓練啟動器 | 推論 → 訓練 | `open_operator_training.bat <handoff> --background`（背景執行補訓或新模型工作）、`--open`（開啟訓練工具）、`--label <request.json>`（新模型頁開 LabelImg，結束碼回傳給推論端）；`I/app/gui/training_launcher.py` |
@@ -379,8 +380,16 @@
 | GAP-17 | 低 | 幾個不會生效的設定或代碼：`BOARD_ALIGNMENT` 在現有設定下不可能觸發；`LOW_CONFIDENCE` 從來不會產生；自動觸發的 `enabled` 欄位和全域設定層沒有作用；檔案選單的「開啟／儲存設定」沒有作用 | `I/core/decision_engine.py`；`I/app/gui/main_window.py:2246-2260` |
 | GAP-18 | 低 | 文件與程式不一致：發版 SOP 缺少發版機制；系統檢查工具引用的行號已過時；Python 版本檢查的說明文字還寫 3.10 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md`；`I/tools/system_check/spec.py` |
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
-| GAP-20 | 中 | 用「新模型」建的產品，站點設定沒有 `position_config`；模型補訓預設 `yolo_only` 要求位置檢測「明確關閉」，所以這類產品直接補訓會在訓練前被拒 | `T/src/picture_tool/gui/operator_handoff.py:1968-1972` |
-| GAP-21 | 中 | 補訓的類別一律與訓練設定 `configs/default_pipeline.yaml` 的 `class_names`（Cable1 的五個顏色）比對，顏色輸出設定也沿用它；訓練端不依產品切換設定。Cable1 以外的產品（LED、PCBA1、新模型建的產品）都無法補訓 | `T/src/picture_tool/gui/operator_handoff.py:1127-1137`；`T/configs/default_pipeline.yaml:258-263,347` |
+| GAP-20 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文：用「新模型」建的產品，站點設定沒有 `position_config`；模型補訓預設 `yolo_only` 要求位置檢測「明確關閉」，所以這類產品直接補訓會在訓練前被拒 | `T/src/picture_tool/gui/operator_handoff.py:1968-1972` |
+| GAP-21 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文（12-23 更正：訓練端其實會選 `configs/<產品>_pipeline.yaml`，但只有 PCBA1 有，而且它的類別也是 Cable1 的；部署也會用設定檔的規則重建預期數量、線序、顏色檢查）：補訓的類別一律與訓練設定 `configs/default_pipeline.yaml` 的 `class_names`（Cable1 的五個顏色）比對，顏色輸出設定也沿用它；訓練端不依產品切換設定。Cable1 以外的產品（LED、PCBA1、新模型建的產品）都無法補訓 | `T/src/picture_tool/gui/operator_handoff.py:1127-1137`；`T/configs/default_pipeline.yaml:258-263,347` |
+
+### 已解決（2026-12-23，inference 2.4.0；training 0.8.0）
+
+- **補訓只換模型；其他產品可以補訓**（GAP-20、GAP-21、架構審查問題 2 的操作員部分；LIF-18）：
+  - 問題：補訓用訓練設定檔（Cable1 的類別與規則）比對類別、重建檢測規則，Cable1 以外的產品都被擋；Cable1 本身補訓會拿掉站上另加的重複過濾，而且產線跑的是發版快照（`suppress`），不是 `config.yaml`（`report_only`）；新模型建的產品沒有 `position_config`，補訓被拒；熱重載可能在工作中途換掉操作員設定。
+  - 修正：推論端把產線規則連同指紋寫進交接檔（schema 7）；訓練端類別取交接檔，部署以規則為底只換模型欄位，顏色判斷也用這份；站上有設定卻沒規則就拒絕；新產品同意部署後寫入位置關閉；操作員工作凍結設定、不熱重載。
+  - 範圍外：PCBA1（位置檢測開啟）的補訓流程不變；LED 凍結；不能增加類別。
+  - 驗證：見兩邊 CHANGELOG 與 RevisionNote（單元測試、兩邊完整套件、沙盒 S1 新產品建模後補訓、S2 Cable1/A 補訓）。推論 #113、#114，訓練 #64、#65；main CI：推論 run 51279348664（含已驗證的 Windows 執行檔）、訓練 run 51279359265。
 
 ### 已解決（2026-12-22，training 0.7.1）
 
@@ -388,7 +397,7 @@
   - 問題：部署排在冒煙推論、品質彙整與報告之前（沙盒 12-17、12-21 的 `Resolved task order`）。冒煙推論擋不住部署；部署後的步驟失敗時工作記失敗，但站點已換模型；部署中停止記已停止；跑完卻沒有部署紀錄也記已部署。12-22 架構審查問題 1。
   - 修正：部署排最後、寫入前檢查停止、最終狀態依站點部署清單；推論端看到的進度依實際順序遞增。
   - 驗證：沙盒用真的啟動器跑 DemoPCB/A：順序最後是冒煙推論、品質彙整、報告、部署；冒煙推論失敗時部署沒有執行，站點 manifest 與 config.yaml 的雜湊不變；兩次補訓被部署關卡拒絕，記失敗並寫明原因；同意部署的新模型記已部署並帶版本。補訓本身的部署成功沒在沙盒走到（候選被關卡拒絕）。
-  - 仍未處理：熱重載會在工作中途換掉操作員設定（架構審查問題 2）；GAP-20、GAP-21。
+  - 仍未處理：熱重載會在工作中途換掉操作員設定（架構審查問題 2）；GAP-20、GAP-21。（後來已解決，見上方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」）
 
 ### 已解決（2026-12-22，inference 2.3.0；training 0.7.0）
 
