@@ -10,5 +10,5 @@ pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.14.10
 tqdm==4.70.2
-types-PyYAML==6.0.12.20250915
+types-PyYAML==6.0.12.20261217
 types-requests==2.33.0.20261030
