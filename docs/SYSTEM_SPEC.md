@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.4.0**（main `5251a7b`）· training **0.8.0**（main `95cd58e`） |
+| 基準版本 | inference **2.5.0**（main `95fb9b0`）· training **0.8.0**（main `95cd58e`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -64,6 +64,7 @@
 > **注意：Cable1/A 實際依據的不是 config.yaml，而是一個未驗證的發版。**
 > 站上啟用中的檢測發版是 `inspection-v1.0.10`。它的啟用模式是 **RISK_ACCEPTED（接受風險）**，發版本身的狀態是 DRAFT。這個發版把 Cable1/A 固定在三樣東西上：v1.0.6 的設定快照、一份顏色基準、顏色修訂 color-v1.0.3。
 > 所以現場行為以快照為準。例如重複框過濾在快照裡設為 `suppress`（刪除），但目前的 config.yaml 寫的是 `report_only`（只回報）。
+> 工程頁的「編輯目前檢測參數」從 inference 2.5.0 起顯示這份快照的值（例如 `suppress`）；改規則參數會建立候選發版，驗收並上線後才生效；存檔開關與輸出資料夾仍是站點設定，存檔即生效。
 > 另外，發版編號沒有寫進任何檢測紀錄。
 > 出處：`station_data/.inspection_releases/active`；`I/core/detection_system.py:555-598`；`I/core/services/inspection_release_store.py:82-111`
 
@@ -161,7 +162,7 @@
 | DAT-02 | 每筆檢測寫一份設定快照 JSON，內容包括判定、原因、偵測框、顏色、線序，以及完整的生效設定 | schema 2 | 已實作 | `I/core/services/results/handler.py:614-707` |
 | DAT-03 | 每筆檢測寫入 SQLite 資料庫（WAL 模式）和 `results.xlsx`（17 欄） | schema v3；資料表 inspections、ai_predictions、inspection_artifacts、review_events、maintenance_events、inspection_sync_outbox | 已實作 | `I/core/services/inspection_database.py:13,290-411` |
 | DAT-04 | NG 證據裁切圖：只有缺件、放錯、位置偏移會產生，所以 Cable1 和 LED 永遠不會有 NG 裁切圖 | — | 已實作 | `I/core/services/results/crops.py:99-155` |
-| DAT-05 | 存檔開關（存原圖、只存 NG、JPEG 品質等）只讀全域設定，模型設定裡的同名欄位不會生效 | 預設全部都存，JPEG 品質 95 | 無作用 | `I/core/services/model_manager.py:245-284` |
+| DAT-05 | 存檔開關（存原圖、只存 NG、JPEG 品質等）：模型設定裡的值蓋過全域設定（2.5.0 起；之前只讀全域，GAP-07）。有生效發版時屬站點欄位，取自現場 `config.yaml` | 全域預設全部都存、JPEG 品質 95；LED A～D 設定只存 FAIL、JPEG 90 | 已實作（inference 2.5.0） | `I/core/model_config_fields.py`；`I/core/services/model_manager.py` |
 | DAT-06 | 磁碟保留空間：每次存檔前檢查，空間不足時整筆判 `ERROR` | 1024 MB | 已實作 | `I/core/services/results/handler.py:709-732` |
 | DAT-07 | 資料庫自動備份：每次存檔後檢查，最新一份備份超過間隔就再備份一次 | 每 24 小時；舊備份永遠不清理 | 已實作 | `I/core/services/inspection_maintenance.py:624-689` |
 | DAT-08 | 影像保存期限：PASS 30 天、NG 前處理圖 90 天、NG 全部影像 180 天 | 自動清理預設關閉，從來沒有執行過 | 停用 | `I/core/services/inspection_maintenance.py:36-55`；`I/core/config.py:201` |
@@ -239,6 +240,7 @@
 | REL-04 | 黃金樣本檢查：開班前由人工執行，比對顏色差異和重複性 | Cable1/A 上限：ΔE 10.32、重複性 2.75，保留餘裕 0.6；結果不會擋下生產 | 已實作 | `I/core/services/golden_sample.py:874-933`；`I/app/gui/main_window.py:1966-1984` |
 | REL-05 | 正式上線檢查表要求：位置檢查必須啟用，並用實際治具量測 | Cable1/A 沒有啟用位置檢查，不符合這一項 | 無作用 | `I/docs/operations/PRODUCTION_GO_LIVE_CHECKLIST.md:40` |
 | REL-06 | 發版與回滾 SOP 只寫了複製資料夾的做法，沒有提到檢測發版機制 | — | 無作用 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md` |
+| REL-07 | 工程頁改檢測參數：有生效發版時，畫面顯示發版快照加站點欄位（產線實際在跑的值）與發版 ID；存檔開關與輸出資料夾寫進現場 `config.yaml`，立即生效；其他規則參數以生效發版快照為底、只套用改過的欄位，另存新快照，建立只差 YOLO 設定的 DRAFT 發版，經驗收與上線才到產線，回退時參數一起回復；權重、顏色模型、顏色檢查器、輸入尺寸跟著發版，不能在這裡改。補訓候選的規則和產線不同時，候選說明與補訓頁標示差異，上線前用產線當下的規則重算並確認 | 新快照：`models/<P>/<A>/yolo/versions/params/<sha16>.config.yaml`，以內容命名、只寫一次，寫入前確認權重就是發版的模型 | 已實作（inference 2.5.0） | `I/core/services/parameter_release_candidate.py`；`I/core/services/model_parameter_service.py`；`I/core/services/rules_diff.py` |
 
 ---
 
@@ -367,7 +369,7 @@
 | GAP-04 | **高** | 操作員用 LabelImg 補的標註，可能因為檔名前綴不同，無法升級成訓練資料：LabelImg 存的是帶前綴的檔名，晉升只讀不帶前綴的標註檔，sidecar 對帳只掃標註工作資料夾。這個問題出現後，還沒有實際交接觸發過 | `T/src/picture_tool/pending_annotations.py:643-649,299-304` |
 | GAP-05 | **高** | 可攜補訓包會把交接檔改寫成 schema 4，導致部署關卡 5（驗收集）不會執行，也沒有把結果送回產線的路徑 | `T/src/picture_tool/portable_training_package.py:341` |
 | GAP-06 | 中 | Cable1/A 驗收集的影像是 07-29 曝光錯誤期間拍的。用目前的顏色校正重跑，有 43 張好品的顏色會判 NG，所以關卡 5 的顏色部分已經不具代表性 | `station_data/acceptance/Cable1/A` |
-| GAP-07 | 中 | 模型設定裡的存檔開關、逾時、`fail_on_unexpected` 都不會生效。例如 LED 設定的「只存 NG」沒有作用 | `I/core/services/model_manager.py:245-284` |
+| GAP-07 | 已解決 | ~~模型設定裡的存檔開關、逾時、`fail_on_unexpected` 都不會生效。例如 LED 設定的「只存 NG」沒有作用~~ 2.5.0 起 9 個欄位會合併，`timeout` 列為不支援（見 GAP-08），見下方「已解決（2026-12-24，inference 2.5.0）」 | `I/core/model_config_fields.py`；`I/core/services/model_manager.py` |
 | GAP-08 | 中 | 推論逾時只對融合模式有效，而且無法真正中斷推論；單獨跑 YOLO 沒有逾時 | `I/core/fusion_inference.py:95-117` |
 | GAP-09 | 中 | 影像保存期限的自動清理從來沒有執行過，資料庫備份也從不清理，磁碟用量只會一直增加 | `I/core/services/inspection_maintenance.py` |
 | GAP-10 | 中 | 公司同步停用中，但待送佇列持續累積。一旦啟用，會一次送出全部歷史紀錄，包含自由輸入的失敗說明文字 | `I/core/services/inspection_repository.py:370-394` |
@@ -382,6 +384,15 @@
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
 | GAP-20 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文：用「新模型」建的產品，站點設定沒有 `position_config`；模型補訓預設 `yolo_only` 要求位置檢測「明確關閉」，所以這類產品直接補訓會在訓練前被拒 | `T/src/picture_tool/gui/operator_handoff.py:1968-1972` |
 | GAP-21 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文（12-23 更正：訓練端其實會選 `configs/<產品>_pipeline.yaml`，但只有 PCBA1 有，而且它的類別也是 Cable1 的；部署也會用設定檔的規則重建預期數量、線序、顏色檢查）：補訓的類別一律與訓練設定 `configs/default_pipeline.yaml` 的 `class_names`（Cable1 的五個顏色）比對，顏色輸出設定也沿用它；訓練端不依產品切換設定。Cable1 以外的產品（LED、PCBA1、新模型建的產品）都無法補訓 | `T/src/picture_tool/gui/operator_handoff.py:1127-1137`；`T/configs/default_pipeline.yaml:258-263,347` |
+
+### 已解決（2026-12-24，inference 2.5.0）
+
+- **工程頁改的檢測參數真的生效**（GAP-07；架構審查問題 4、Important 2；REL-07）：
+  - 問題：10 個模型設定欄位執行期沒有合併（LED 的「只存 NG」沒作用）；產品有生效發版時，對話框改的是現場 `config.yaml`，產線卻跑發版快照（Cable1/A 畫面顯示 `report_only`，產線跑 `suppress`），畫面還寫「下一次檢測將使用新值」；就緒檢查也讀現場檔；補訓帶著送出當時的規則，可能靜默改回產線規則。
+  - 修正：欄位歸類集中在 `core/model_config_fields.py`，執行期多合併 9 個欄位，`timeout` 列為不支援；有發版時改規則參數會建立只差 YOLO 設定的 DRAFT 發版，存檔開關與輸出資料夾存檔即生效；對話框顯示產線的值、發版 ID 與顏色元件，鎖住權重、顏色模型、顏色檢查器與輸入尺寸；就緒檢查加 `--station-data`，會讀發版；補訓候選的規則和產線不同時會標示，上線前用產線當下的規則重算並確認。
+  - 行為改變：LED A～D（凍結）開始照設定只存 FAIL；Cable1/A、PCBA1/A/B 不變。
+  - 範圍外：融合模式 timeout（GAP-08 不變）；版本與上線頁的上線確認沒有加規則差異提示；Golden 基準在 conf／IoU 改變後是否要求重建，未觀察；補訓差異只用既有版本模擬，第一次真補訓要確認差異為空或可解釋。
+  - 驗證：見推論 CHANGELOG 與 RevisionNote（完整套件 2780/7＋272；沙盒重播 DemoPCB/A、Cable1/A；DRAFT 快速驗收 30 張 → TESTED；模擬補訓列出規則差異；獨立最終審查的 1 個 Critical、2 個 Important 已修）。推論 #116、#117；main CI：推論 run 51521368422（#116 合併，含已驗證的 Windows 執行檔）。
 
 ### 已解決（2026-12-23，inference 2.4.0；training 0.8.0）
 
