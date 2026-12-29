@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.5.0**（main `95fb9b0`）· training **0.8.0**（main `95cd58e`） |
+| 基準版本 | inference **2.6.0**（main `972034f`）· training **0.9.0**（main `bccca96`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -258,6 +258,7 @@
 | LIF-12 | 新模型參數（`job_kind: new_model`）：從通用預訓練權重重新訓練，不凍結任何層，學習率與優化器用 Ultralytics 預設；仍不調色相、飽和度、明度，不左右翻轉；類別以交接檔為準，不強制任何圖片進訓練組；評估通過後不自動部署，等工程同意（見 §7「新模型要工程同意才部署」） | `models/yolo11n.pt`；推論端送出前至少 20 張已標註圖片 | 已實作 | `T/src/picture_tool/train/finetune_recipe.py:68-98`；`T/src/picture_tool/gui/operator_handoff.py:1117-1176`；`I/core/services/new_model_job.py:47` |
 | LIF-16 | YOLO 資料擴增讀標註時，框超出影像邊緣在容許值以內視為四捨五入（標註只寫到小數 6 位，貼邊的框會超出約 1e-6），裁回邊緣且只重算超出的那一軸；超出更多時停止，錯誤訊息寫明標註檔與行號。操作員補訓與自動訓練走同一步 | 容許 1e-3（640 px 下 0.64 px） | 已實作（training 0.6.2） | `T/src/picture_tool/augment/yolo_data_augmentor.py:43-101,379`；`T/tests/test_yolo_augmentation_edge_boxes.py` |
 | LIF-18 | 補訓只換模型：推論端送出補訓（與現有產品的新模型）時，把產線實際在用的檢測規則（有生效發版時是發版快照加站點欄位，沒有時是 `config.yaml`）連同指紋寫進交接檔；訓練端類別一律取交接檔，部署以這份規則為底，只換 `weights`、`model_version`、`imgsz`、`current_product`、`current_area`、`position_config`，Gate 5 用同一份設定重播，評估用規則的 `conf_thres`。站上已有設定卻沒帶規則時拒絕（`station_rules_missing`），不退回訓練設定檔的規則。新產品同意部署後，推論端寫入 `position_config` 關閉。操作員工作把設定凍結成 `jobs/<id>/pipeline_config.yaml`，不熱重載 | 指紋：排序鍵的 JSON 之 sha256 | 已實作（inference 2.4.0、training 0.8.0） | `I/core/services/production_rules.py`；`T/src/picture_tool/station_rules.py`；`T/src/picture_tool/tasks/deploy.py`（`_compose_deploy_config`） |
+| LIF-19 | 標註進補訓前核對框數：每個類別的框數要和該次檢測快照裡的 `expected_items` 相同。推論端匯出時，「確認 NG」與位置誤判的案件框數不同就改送補標，不直接訓練；應有框數寫進待標註清單的 `expected_class_counts_json`。訓練端在補標存檔後再核對一次，不同時開視窗由人選「回去修正」或「板子真的是這樣，照用」，照用的紀錄（樣本、標註雜湊、差異、時間）寫進工作資料夾的 `label_count_confirmations.jsonl`；標註再改過要重新確認。「確認 NG」的影像有人改過框時記在 `label_corrections.jsonl`，算成有修正，會啟動補訓。補標沒做完、LabelImg 打不開或當掉時，工作記為 `cancelled` 並可從補訓進度繼續。沒有 `expected_items` 的產品與舊工作不核對，畫面寫明張數。只比對數量，看不出兩個類別互換 | 每個類別的框數完全相同 | 已實作（inference 2.6.0、training 0.9.0） | `I/tools/label_counts.py`；`I/tools/export_review_dataset.py`（`needs_label_count_review`）；`T/src/picture_tool/pending_annotations.py`（`find_label_count_mismatches`）；`T/src/picture_tool/gui/label_count_dialog.py` |
 | LIF-06 | 匯出 ONNX：固定 opset 19，跟站上所有現役模型一致；匯出後用 onnxruntime 做冒煙測試 | opset 只是設定值，沒有驗證匯出結果是否真的是 19 | 無作用 | `T/configs/default_pipeline.yaml:364-366`；`T/src/picture_tool/utils/onnx_exporter.py:168-173` |
 
 ### 部署關卡
@@ -366,7 +367,7 @@
 | GAP-01 | **高** | Cable1/A 執行的是「接受風險」模式的草稿發版。檢測紀錄、資料庫、Excel 都沒有記錄發版編號，事後查不出某筆結果是用哪個發版判的 | `I/core/detection_system.py:1396` |
 | GAP-02 | 已解決 | ~~顏色模型或 anomalib 權重遺失時，系統只發警告，關掉該項檢查後繼續判定（fail-open）~~ 2.0.0 起改為 ERROR，見下方「已解決（2026-12-03）」 | `I/core/config_validation.py:98-124` |
 | GAP-03 | **高** | LED 沒有數量檢查，多一顆同色 LED 會判 PASS | `I/models/LED/*/yolo/config.yaml` |
-| GAP-04 | **高** | 操作員用 LabelImg 補的標註，可能因為檔名前綴不同，無法升級成訓練資料：LabelImg 存的是帶前綴的檔名，晉升只讀不帶前綴的標註檔，sidecar 對帳只掃標註工作資料夾。這個問題出現後，還沒有實際交接觸發過 | `T/src/picture_tool/pending_annotations.py:643-649,299-304` |
+| GAP-04 | 已解決 | ~~操作員用 LabelImg 補的標註，可能因為檔名前綴不同，無法升級成訓練資料：LabelImg 存的是帶前綴的檔名，晉升只讀不帶前綴的標註檔，sidecar 對帳只掃標註工作資料夾~~ training 0.9.0 起每個工作有自己的 `annotation_labels/`，見下方「已解決（2026-12-29，inference 2.6.0；training 0.9.0）」 | `T/src/picture_tool/pending_annotations.py`（`configure_pending_job_workspace`、`reconcile_pending_label_sidecars`） |
 | GAP-05 | **高** | 可攜補訓包會把交接檔改寫成 schema 4，導致部署關卡 5（驗收集）不會執行，也沒有把結果送回產線的路徑 | `T/src/picture_tool/portable_training_package.py:341` |
 | GAP-06 | 中 | Cable1/A 驗收集的影像是 07-29 曝光錯誤期間拍的。用目前的顏色校正重跑，有 43 張好品的顏色會判 NG，所以關卡 5 的顏色部分已經不具代表性 | `station_data/acceptance/Cable1/A` |
 | GAP-07 | 已解決 | ~~模型設定裡的存檔開關、逾時、`fail_on_unexpected` 都不會生效。例如 LED 設定的「只存 NG」沒有作用~~ 2.5.0 起 9 個欄位會合併，`timeout` 列為不支援（見 GAP-08），見下方「已解決（2026-12-24，inference 2.5.0）」 | `I/core/model_config_fields.py`；`I/core/services/model_manager.py` |
@@ -384,6 +385,14 @@
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
 | GAP-20 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文：用「新模型」建的產品，站點設定沒有 `position_config`；模型補訓預設 `yolo_only` 要求位置檢測「明確關閉」，所以這類產品直接補訓會在訓練前被拒 | `T/src/picture_tool/gui/operator_handoff.py:1968-1972` |
 | GAP-21 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文（12-23 更正：訓練端其實會選 `configs/<產品>_pipeline.yaml`，但只有 PCBA1 有，而且它的類別也是 Cable1 的；部署也會用設定檔的規則重建預期數量、線序、顏色檢查）：補訓的類別一律與訓練設定 `configs/default_pipeline.yaml` 的 `class_names`（Cable1 的五個顏色）比對，顏色輸出設定也沿用它；訓練端不依產品切換設定。Cable1 以外的產品（LED、PCBA1、新模型建的產品）都無法補訓 | `T/src/picture_tool/gui/operator_handoff.py:1127-1137`；`T/configs/default_pipeline.yaml:258-263,347` |
+
+### 已解決（2026-12-29，inference 2.6.0；training 0.9.0）
+
+- **少框或類別標錯的標註，不再默默進補訓；LabelImg 補的標註會進訓練**（GAP-04；LIF-19）：
+  - 問題：「確認 NG」只代表板子不良，卻拿模型當時的框直接訓練；標註工具存過檔就算完成，不會說少了哪個零件。現役 Cable1/A 模型 v1.0.6 的訓練資料裡有 3 張這樣的標註（12-28 已更正標註，模型沒有重新訓練）。另外，影像檔名在 2026-08-17 加上動作前綴後，LabelImg 看不到草稿，存好的標註也不會加入訓練（GAP-04，12-28 沙盒真跑時證實）；沒標完就關閉 LabelImg，工作會停在 `waiting_annotation`，只能取消。
+  - 修正：兩端都核對框數（LIF-19）；每個工作有自己的 `annotation_labels/`；沒標完會說明原因並暫停，可以繼續。複核畫面改為 PASS、確認 NG、要修正、略過四個按鈕，「要修正」一定要選原因（之前預設「誤判／過殺」）。複核畫面照檢測的顏色判定走，檢測已拿掉的重複框不再讓整片板子算成顏色沒過；檢測判定本身不變。
+  - 範圍外：兩個類別互換但數量正確時看不出來；用「要修正」送出的案件重新送出時要重標（舊標註有備份）；顏色真的沒過時，被拿掉的重複框仍一起送去顏色校正。
+  - 驗證：見兩邊 CHANGELOG 與 RevisionNote（完整套件：推論 2858/8＋273、訓練 2010/3；120 張重播，草稿有錯的 41 張全部擋下，其餘 79 張的標註不變；沙盒真跑到驗收關卡；兩次獨立審查）。沒有在工位上跑過，最終版也還沒有真人操作過。推論 #126、#127，訓練 #68、#69；功能合併時的 main CI：推論 run 52433740510（含已驗證的 Windows 執行檔）、訓練 run 52433740371。
 
 ### 已解決（2026-12-24，inference 2.5.0）
 
