@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.8.1**（main `38af36c`）· training **0.10.0**（main `3b4922e`） |
+| 基準版本 | inference **2.8.2**（main `97e98b1`）· training **0.10.0**（main `3b4922e`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -43,7 +43,7 @@
 
 | 編號 | 規格 | 現況 | 狀態 | 出處 |
 |---|---|---|---|---|
-| SCP-01 | 推論站：Windows 產線電腦上的 PyQt5 程式，負責取像、判定、存檔、複核 | 產線執行打包好的 exe | 已實作 | `I/GUI.py` |
+| SCP-01 | 推論站：Windows 產線電腦上的 PyQt5 程式，負責取像、判定、存檔、複核 | 工位目前從原始碼執行（`I/start.bat`）；打包的 exe 由推論 repo 的 main CI 建置並驗證，工位沒有使用 | 已實作 | `I/GUI.py` |
 | SCP-02 | 訓練專案：整理資料、訓練、評估、匯出 ONNX，通過部署關卡後寫入推論站的 `models/` | 由工程人員執行 | 已實作 | `T/src/picture_tool/tasks/deploy.py` |
 | SCP-03 | 路徑合約：訓練資料、推論模型、站點資料、檢測結果放在哪裡 | `Yolo11_auto_train/data`、`yolo11_inference/models`、`station_data/yolo11_inference`、`Result` | 已實作 | `workspace.yaml` |
 | SCP-04 | 權限：軟體實際只有兩種身分，未輸入 PIN 的人與 PIN 持有者 | 手冊另外定義了操作員、班組長、工程三種角色，但班組長也用工程 PIN | 無作用 | `I/app/gui/panels/control_panel.py`；`I/docs/manuals/OPERATOR_MANUAL.md:14-18` |
@@ -65,7 +65,7 @@
 > 站上啟用中的檢測發版是 `inspection-v1.0.10`。它的啟用模式是 **RISK_ACCEPTED（接受風險）**，發版本身的狀態是 DRAFT。這個發版把 Cable1/A 固定在三樣東西上：v1.0.6 的設定快照、一份顏色基準、顏色修訂 color-v1.0.3。
 > 所以現場行為以快照為準。例如重複框過濾在快照裡設為 `suppress`（刪除），但目前的 config.yaml 寫的是 `report_only`（只回報）。
 > 工程頁的「編輯目前檢測參數」從 inference 2.5.0 起顯示這份快照的值（例如 `suppress`）；改規則參數會建立候選發版，驗收並上線後才生效；存檔開關與輸出資料夾仍是站點設定，存檔即生效。
-> 另外，發版編號沒有寫進任何檢測紀錄。
+> 2.7.0 起每筆新紀錄都會記下判定當時的發版編號（DAT-03）；更早的紀錄沒有這一欄。
 > 出處：`station_data/.inspection_releases/active`；`I/core/detection_system.py:555-598`；`I/core/services/inspection_release_store.py:82-111`
 
 | 產品／區域 | 模型權重 | conf／iou | 判定步驟 | 預期物件 |
@@ -241,6 +241,7 @@
 | REL-05 | 正式上線檢查表要求：位置檢查必須啟用，並用實際治具量測 | Cable1/A 沒有啟用位置檢查，不符合這一項 | 無作用 | `I/docs/operations/PRODUCTION_GO_LIVE_CHECKLIST.md:40` |
 | REL-06 | 發版與回滾 SOP 只寫了複製資料夾的做法，沒有提到檢測發版機制 | — | 無作用 | `I/docs/operations/RELEASE_ROLLBACK_SOP.md` |
 | REL-07 | 工程頁改檢測參數：有生效發版時，畫面顯示發版快照加站點欄位（產線實際在跑的值）與發版 ID；存檔開關與輸出資料夾寫進現場 `config.yaml`，立即生效；其他規則參數以生效發版快照為底、只套用改過的欄位，另存新快照，建立只差 YOLO 設定的 DRAFT 發版，經驗收與上線才到產線，回退時參數一起回復；權重、顏色模型、顏色檢查器、輸入尺寸跟著發版，不能在這裡改。補訓候選的規則和產線不同時，候選說明與補訓頁標示差異，上線前用產線當下的規則重算並確認 | 新快照：`models/<P>/<A>/yolo/versions/params/<sha16>.config.yaml`，以內容命名、只寫一次，寫入前確認權重就是發版的模型 | 已實作（inference 2.5.0） | `I/core/services/parameter_release_candidate.py`；`I/core/services/model_parameter_service.py`；`I/core/services/rules_diff.py` |
+| REL-08 | 驗收程式的預設選項測產線正在用的那一組：模型、設定快照、顏色基準都取自啟用中的發版，再套回站點在地欄位，和產線載入時相同（2.8.2 起）。發版關閉顏色檢查時不檢查顏色；發版讀不到就停止並說明原因；沒有發版的產品測模型資料夾 | 第二個選項「模型資料夾的設定」用來測已部署、還沒上線的模型。組合測試標出產線在用的模型與顏色 | 已實作 | `I/core/services/acceptance_matrix.py`（`resolve_line_combination`）；`I/core/services/model_acceptance.py`（`_with_station_fields`）；`I/app/acceptance/window.py` |
 
 ---
 
@@ -369,7 +370,7 @@
 | GAP-03 | 已解決 | ~~LED 沒有數量檢查，多一顆同色 LED 會判 PASS~~ inference 2.8.1 起判 NG，見下方「已解決（2026-12-30，inference 2.8.1）」 | `I/models/LED/*/yolo/config.yaml` |
 | GAP-04 | 已解決 | ~~操作員用 LabelImg 補的標註，可能因為檔名前綴不同，無法升級成訓練資料：LabelImg 存的是帶前綴的檔名，晉升只讀不帶前綴的標註檔，sidecar 對帳只掃標註工作資料夾~~ training 0.9.0 起每個工作有自己的 `annotation_labels/`，見下方「已解決（2026-12-29，inference 2.6.0；training 0.9.0）」 | `T/src/picture_tool/pending_annotations.py`（`configure_pending_job_workspace`、`reconcile_pending_label_sidecars`） |
 | GAP-05 | **高** | 可攜補訓包會把交接檔改寫成 schema 4，導致部署關卡 5（驗收集）不會執行，也沒有把結果送回產線的路徑 | `T/src/picture_tool/portable_training_package.py:341` |
-| GAP-06 | 中 | Cable1/A 驗收集的影像是 07-29 曝光錯誤期間拍的。用目前的顏色校正重跑，有 43 張好品的顏色會判 NG，所以關卡 5 的顏色部分已經不具代表性 | `station_data/acceptance/Cable1/A` |
+| GAP-06 | 中 | 關卡 5 用模型資料夾裡的 `color_stats.json` 判顏色，不是產線發版的顏色基準，所以在工位補訓 Cable1/A 一定會被擋下。2026-12-30 沙盒實測：拿產線現在的模型當候選，誤殺 51 張（上限 10）、退步 43 張（上限 0），不通過；同一批 250 張用產線的發版判定，誤殺 2、漏檢 0。**更正**：這裡原本把 43 張歸因於影像是 07-29 曝光錯誤期間拍的，實際原因是基準不同。那批影像仍要在環境定版後重拍 | `T/src/picture_tool/tasks/deploy.py`；`station_data/acceptance/Cable1/A` |
 | GAP-07 | 已解決 | ~~模型設定裡的存檔開關、逾時、`fail_on_unexpected` 都不會生效。例如 LED 設定的「只存 NG」沒有作用~~ 2.5.0 起 9 個欄位會合併，`timeout` 列為不支援（見 GAP-08），見下方「已解決（2026-12-24，inference 2.5.0）」 | `I/core/model_config_fields.py`；`I/core/services/model_manager.py` |
 | GAP-08 | 中 | 推論逾時只對融合模式有效，而且無法真正中斷推論；單獨跑 YOLO 沒有逾時 | `I/core/fusion_inference.py:95-117` |
 | GAP-09 | 中 | 影像保存期限的自動清理從來沒有執行過，資料庫備份也從不清理，磁碟用量只會一直增加 | `I/core/services/inspection_maintenance.py` |
@@ -385,6 +386,15 @@
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
 | GAP-20 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文：用「新模型」建的產品，站點設定沒有 `position_config`；模型補訓預設 `yolo_only` 要求位置檢測「明確關閉」，所以這類產品直接補訓會在訓練前被拒 | `T/src/picture_tool/gui/operator_handoff.py:1968-1972` |
 | GAP-21 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文（12-23 更正：訓練端其實會選 `configs/<產品>_pipeline.yaml`，但只有 PCBA1 有，而且它的類別也是 Cable1 的；部署也會用設定檔的規則重建預期數量、線序、顏色檢查）：補訓的類別一律與訓練設定 `configs/default_pipeline.yaml` 的 `class_names`（Cable1 的五個顏色）比對，顏色輸出設定也沿用它；訓練端不依產品切換設定。Cable1 以外的產品（LED、PCBA1、新模型建的產品）都無法補訓 | `T/src/picture_tool/gui/operator_handoff.py:1127-1137`；`T/configs/default_pipeline.yaml:258-263,347` |
+
+### 已解決（2026-12-30，inference 2.8.2）
+
+- **驗收程式改測產線正在用的那一組**（架構審查問題 3 的驗收部分；REL-08）：
+  - 問題：預設選項叫「目前正式設定」，讀的卻是模型資料夾。Cable1/A 的資料夾裡是較舊的顏色基準，250 張驗收影像會誤殺 51 張，產線只有 2 張。發版關閉顏色檢查時，驗收仍強制檢查；曝光、顏色取樣範圍等站點在地欄位也沒有套用。
+  - 修正：預設選項改從啟用中的發版取模型、設定和顏色，選單寫出發版編號。組合測試標出產線在用的那一組，產線換了發版時先更新清單；發版或顏色方案損壞時寫出原因，其他組合仍可使用。從已部署、還沒上線的模型建立發版時，固定該模型自己的設定快照（以前固定 `config.yaml`，之後校正存檔會讓發版無法載入）。
+  - 限制：DRAFT 發版的快速驗收，遇到關閉顏色檢查的發版仍會檢查顏色。沒有發版的產品，從組合測試建立的第一個發版仍固定 `config.yaml`。驗收結果不記錄當時用的站點顏色欄位。關卡 5 沒有改，仍用模型資料夾的基準（GAP-06）；顏色預檢也沒有改，同樣讀模型資料夾的顏色基準。
+  - 用舊預設存下的 Cable1/A 結果不代表產線，要重新推論。
+- 驗證：見 CHANGELOG 與 RevisionNote（完整套件 3022/10＋281；250 張的判定與 1,503 條線的分數和產線的載入路徑相同；測試逐欄比對兩邊載入的設定）。沒有在工位上跑過。推論 #134、#135；功能合併時的 main CI：run 52697451287（`b13ce57`），含已驗證的 Windows 執行檔。
 
 ### 已解決（2026-12-30，inference 2.8.1）
 
@@ -525,7 +535,7 @@
 | TBD-02 | 各產品允收的過殺率 | 目前沒有上限。實際過殺率與 NG 比例請查站上資料庫（見文件開頭說明） |
 | TBD-03 | 每件檢測時間或節拍上限 | 目前沒有定義。實測 p95 133 ms，自動觸發約 404 ms |
 | TBD-04 | 每個產品要檢出哪些缺陷，並確認判定規則 | 目前只寫在模型設定裡，例如 Cable1/A 檢查線序、LED 檢查顏色和每區 9 顆的數量；需要跟產品圖面或 BOM 對照確認 |
-| TBD-05 | Cable1/A 什麼時候正式驗證發版，並用正確曝光重拍驗收集 | 目前以「接受風險」模式執行；驗收集的顏色部分已經過時 |
+| TBD-05 | Cable1/A 什麼時候正式驗證發版，並用正確曝光重拍驗收集 | 目前以「接受風險」模式執行。用產線的發版重跑現有的 250 張：漏檢 0、誤殺 2（2026-12-30 沙盒）；影像是 07-29 曝光錯誤期間拍的，環境定版後仍要重拍 |
 | TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（2.0.1 起工位會拒絕載入），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 的預訓練權重已隨 repo 附上（LIF-14）。Cable1/A 沙盒實驗（不在產線）：只用 07-29 影像訓練時，11-30 之後的正常畫面幾乎全被判異常；加入 12-01 的畫面並固定種子後（LIF-15），11-17 的正常畫面約 0.40、11-30 為 0.00，都低於門檻 0.5（12-03 記下的 11-17 落在 0.53～0.57，是一次未固定種子的訓練）。12-01 的影像依拍攝批次留出時，沒參與訓練的 30 張正常品誤判 1 張。2026-12-28 依板子切分重驗，線序接錯對沒看過的良品板 AUROC 平均只有 0.75（先前的 0.98 是依影像切分）。要用 12-01 開線校正後連續幾天、更多片板子的影像，並依板子切分，才能評估能否上線 |
 | TBD-07 | 資料保存期限與磁碟政策 | 保存期限的程式已經寫好，但沒有啟用；備份從不清理 |
 | TBD-08 | 要不要啟用公司伺服器同步、要傳哪些欄位 | 程式已完成但停用；待送佇列包含全部歷史紀錄 |
