@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.8.0**（main `3a47b74`）· training **0.10.0**（main `3b4922e`） |
+| 基準版本 | inference **2.8.1**（main `38af36c`）· training **0.10.0**（main `3b4922e`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -71,7 +71,7 @@
 | 產品／區域 | 模型權重 | conf／iou | 判定步驟 | 預期物件 |
 |---|---|---|---|---|
 | Cable1/A | `Cable1_A_v1.0.6_20260727.onnx` | 0.4／0.45 | 顏色 → 重複框過濾 → 數量（嚴格）→ 線序 | 由左到右：紅、綠、橙、黃、黑、黑 |
-| LED/A–D | `LED_color_mixing_v1.0.0_20260210.onnx` | 0.3／0.45 | 只檢查顏色 | 各 9 顆同色：A 白、B 紅、C 綠、D 藍 |
+| LED/A–D | `LED_color_mixing_v1.0.0_20260210.onnx` | 0.3／0.45 | 顏色 → 數量（嚴格） | 各 9 顆同色：A 白、B 紅、C 綠、D 藍 |
 | PCBA1/A | `best.onnx` | 0.9／0.45 | 數量（嚴格）；推論時另做位置檢查 | J5-1、J5-2、C22B、J6、J7 |
 | PCBA1/B（YOLO） | `best.onnx` | 0.4／0.45 | 數量（嚴格）；推論時另做位置檢查 | J2-1、J2-2、C22A、J3、J4 |
 | PCBA1/B（anomalib） | `model.ckpt`（EfficientAd） | 門檻 0.5 | 異常分數 > 0.5 判 NG | 無 |
@@ -95,7 +95,7 @@
 |---|---|---|---|---|
 | INS-LED-01 | 顏色檢查（color_qc）：色彩直方圖的 L1 距離不得超過該顏色的門檻 | 藍 0.7、綠 0.4、紅 1、白 1，另有 S／V 百分位規則 | 已實作 | `I/core/color_qc_enhanced.py:310-386` |
 | INS-LED-02 | 每個區域的候選顏色只有預期的那一種，所以只比對距離，不會判成其他顏色 | — | 無作用 | `I/models/LED/*/yolo/config.yaml` |
-| INS-LED-03 | 沒有數量檢查，也沒有線序檢查。多一顆同色 LED 不會被抓到，只有缺件會在 YOLO 階段被發現 | 設定裡沒有 `pipeline` 欄位，採用預設步驟 | 無作用 | `I/core/pipeline/registry.py:146-155` |
+| INS-LED-03 | 數量檢查（嚴格）：缺件和多件都判 NG（2.8.1 起）。沒有線序檢查 | 每區 9 顆，取自設定，還沒和圖面核對（TBD-04） | 已實作 | `I/models/LED/*/yolo/config.yaml`（`pipeline`、`steps.count_check`） |
 
 ### PCBA1/A、PCBA1/B
 
@@ -104,7 +104,7 @@
 | INS-PCB-01 | PCBA1/A 位置檢查（區域模式）：元件必須落在預期區域的邊界內 | 邊界容差 6.78 px | 已實作 | `I/models/PCBA1/A/yolo/config.yaml:42-44,97` |
 | INS-PCB-02 | PCBA1/A 缺槽補救檢查：補救結果會被後面的數量檢查覆蓋，到不了最終判定 | 已啟用但被覆蓋 | 無作用 | `I/core/pipeline/steps.py:422` |
 | INS-PCB-03 | PCBA1/B 位置檢查（中心模式），並用中位數平移做板件對位 | 25 px | 已實作 | `I/models/PCBA1/B/yolo/config.yaml:31-33,86` |
-| INS-PCB-04 | 位置檢查只有 WRONG 會讓板件 NG；UNEXPECTED、UNKNOWN、INVALID 不影響判定 | — | 已實作 | `I/core/position_validator.py:560-569` |
+| INS-PCB-04 | 位置檢查在兩種情況下讓板件 NG：任一元件判為 WRONG；或應有的零件缺可用的標準框（2.8.1 起），原因會寫出零件。標準框不齊的零件，同類全部標 UNKNOWN。UNEXPECTED、UNKNOWN、INVALID 這些標記本身不影響判定 | 每個零件要有一個能算出中心點的標準框，同類有 n 個就要 n 個；名稱要完全相同 | 已實作 | `I/core/position_validator.py`（`find_missing_standard_boxes`、`evaluate_status`）；`I/core/pipeline/steps.py`（`check_standard_boxes`） |
 | INS-PCB-05 | PCBA1/B 異常偵測（anomalib）：異常分數嚴格大於門檻才判 NG | 門檻 0.5；目前是基準模型，沒有用異常樣本驗證過；repo 內的模型包用 YOLO split 訓練，2.0.1 起載入時會被拒絕（見 INS-PCB-06） | 停用 | `I/core/anomalib_lightning_inference.py:407`；`I/config.yaml:12` |
 | INS-PCB-06 | anomalib 模型載入前先比對相容性戳記，不符就拒絕載入；YOLO 不受影響 | 比對 schema 2、anomalib 主次版本、checkpoint sha256；探針分數容差為 1e-4 + 1e-3 × \|預期值\|；2.0.1 起另比對 `input_transform` 與工位實際餵給模型的格式（letterbox 成 `imgsz`、黑邊、INTER_AREA、JPEG），缺少或不同就拒絕，ERROR 會寫出原因；2.0.2 起載入時不連網路取 backbone 的預訓練權重（離線工位原本載不起預訓練的 PatchCore／PaDiM），權重只來自 checkpoint | 已實作 | `I/core/anomalib_lightning_inference.py:106-151,231`；`I/core/anomalib_station_input.py:40,62` |
 | INS-PCB-07 | 融合模式（YOLO 與 anomalib 同時跑）：任一方出錯就判錯誤，任一方 NG 就判 NG | 每一方最多等 1 秒 | 停用 | `I/core/fusion_inference.py:95-229` |
@@ -148,7 +148,7 @@
 | `WRONG_COMPONENT` | 槽位放錯元件；只有啟用位置檢查的產品才會出現 | 已實作 |
 | `POSITION_SHIFT` | 任一元件的位置判為 WRONG | 已實作 |
 | `ANOMALY_DETECTED` | anomalib 判定異常；融合模式下，只有沒有其他原因時才記錄這個代碼 | 已實作 |
-| `INFERENCE_ERROR` | 推論錯誤或系統錯誤 | 已實作 |
+| `INFERENCE_ERROR` | 推論錯誤或系統錯誤；位置設定讀不到（2.7.0 起）或缺標準框（2.8.1 起）的 NG 也記這個代碼 | 已實作 |
 | `BOARD_ALIGNMENT` | 板件對位品質不合格；以現有設定不可能觸發 | 無作用 |
 | `LOW_CONFIDENCE` | 程式有定義，但從來不會產生 | 無作用 |
 
@@ -366,7 +366,7 @@
 |---|---|---|---|
 | GAP-01 | 已解決 | ~~檢測紀錄、資料庫、Excel 都沒有記錄發版編號，事後查不出某筆結果是用哪個發版判的~~ inference 2.7.0 起每筆新紀錄都有，見下方「已解決（2026-12-29，inference 2.7.0、2.8.0；training 0.10.0）」。Cable1/A 仍執行「接受風險」模式的草稿發版（見 REL-03） | `I/core/detection_system.py`（`_stamp_inspection_release`）；`I/core/services/inspection_repository.py` |
 | GAP-02 | 已解決 | ~~顏色模型或 anomalib 權重遺失時，系統只發警告，關掉該項檢查後繼續判定（fail-open）~~ 2.0.0 起改為 ERROR，見下方「已解決（2026-12-03）」 | `I/core/config_validation.py:98-124` |
-| GAP-03 | **高** | LED 沒有數量檢查，多一顆同色 LED 會判 PASS | `I/models/LED/*/yolo/config.yaml` |
+| GAP-03 | 已解決 | ~~LED 沒有數量檢查，多一顆同色 LED 會判 PASS~~ inference 2.8.1 起判 NG，見下方「已解決（2026-12-30，inference 2.8.1）」 | `I/models/LED/*/yolo/config.yaml` |
 | GAP-04 | 已解決 | ~~操作員用 LabelImg 補的標註，可能因為檔名前綴不同，無法升級成訓練資料：LabelImg 存的是帶前綴的檔名，晉升只讀不帶前綴的標註檔，sidecar 對帳只掃標註工作資料夾~~ training 0.9.0 起每個工作有自己的 `annotation_labels/`，見下方「已解決（2026-12-29，inference 2.6.0；training 0.9.0）」 | `T/src/picture_tool/pending_annotations.py`（`configure_pending_job_workspace`、`reconcile_pending_label_sidecars`） |
 | GAP-05 | **高** | 可攜補訓包會把交接檔改寫成 schema 4，導致部署關卡 5（驗收集）不會執行，也沒有把結果送回產線的路徑 | `T/src/picture_tool/portable_training_package.py:341` |
 | GAP-06 | 中 | Cable1/A 驗收集的影像是 07-29 曝光錯誤期間拍的。用目前的顏色校正重跑，有 43 張好品的顏色會判 NG，所以關卡 5 的顏色部分已經不具代表性 | `station_data/acceptance/Cable1/A` |
@@ -386,13 +386,25 @@
 | GAP-20 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文：用「新模型」建的產品，站點設定沒有 `position_config`；模型補訓預設 `yolo_only` 要求位置檢測「明確關閉」，所以這類產品直接補訓會在訓練前被拒 | `T/src/picture_tool/gui/operator_handoff.py:1968-1972` |
 | GAP-21 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文（12-23 更正：訓練端其實會選 `configs/<產品>_pipeline.yaml`，但只有 PCBA1 有，而且它的類別也是 Cable1 的；部署也會用設定檔的規則重建預期數量、線序、顏色檢查）：補訓的類別一律與訓練設定 `configs/default_pipeline.yaml` 的 `class_names`（Cable1 的五個顏色）比對，顏色輸出設定也沿用它；訓練端不依產品切換設定。Cable1 以外的產品（LED、PCBA1、新模型建的產品）都無法補訓 | `T/src/picture_tool/gui/operator_handoff.py:1127-1137`；`T/configs/default_pipeline.yaml:258-263,347` |
 
+### 已解決（2026-12-30，inference 2.8.1）
+
+- **LED 多一顆判 NG**（GAP-03）：
+  - 問題：LED A～D 的設定沒有寫判定步驟，預設步驟沒有數量檢查。工程參數頁的「數量檢查嚴格模式」對 LED 也沒有作用。
+  - 修正：四份設定寫明顏色檢查與嚴格的數量檢查。測試要求版控裡的每份 YOLO 產品設定都有嚴格的數量檢查。
+  - LED 啟用前要做：確認每區實物是 9 顆，並用好品試跑。手邊沒有 LED 的整張影像，只用模擬的框驗證過；模型若把同一顆框成兩個，好品會判 NG。
+- **啟用位置檢查但標準框不齊時判 NG**（INS-PCB-04）：
+  - 問題：缺標準框的零件從來沒有比對位置，整片卻判 PASS。同類零件的框不夠，或有編號的框沒有座標時也一樣。使用中的產品碰不到；PCBA1/A、PCBA1/B 的標準框都齊全。
+  - 修正：判 NG 並寫出缺哪些零件。中文畫面的「下一步」請操作員通知工程人員，位置設定讀不到時也一樣。`production_readiness_check` 用同一個規則。
+  - 限制：同一片還有缺件、多件等異常時，畫面只列那些異常；紀錄頁不顯示標準框的原因，原因寫在紀錄檔 JSON 裡。INVALID 座標仍不影響判定。
+- 驗證：見 CHANGELOG 與 RevisionNote（完整套件 2993/10＋281；298 張 Cable1/A 重播和 2.8.0 相同；PCBA1/A 用真實模型在沙盒實測）。沒有在工位上跑過。推論 #132、#133；功能合併時的 main CI：run 52664152409（`3927089`），含已驗證的 Windows 執行檔。
+
 ### 已解決（2026-12-29，inference 2.7.0、2.8.0；training 0.10.0）
 
 - **每筆紀錄寫明檢測發版；維運指令不再指錯資料庫；檢查沒做成不判 PASS**（GAP-01；inference 2.7.0）：
   - 問題：發版只存在記憶體裡，紀錄查不到。手冊要工程師加的 `--result-root Result` 會指到 `yolo11_inference/Result`，還原和重建會在那裡建一個新資料庫並回報成功。後端沒有回傳判定、異常分數無效、融合少了異常模型、位置設定讀不到時，結果會是 PASS 或當成不用檢查（使用中的產品碰不到）。
   - 修正：在模型判定當下記錄發版，寫進紀錄檔 JSON、資料庫、紀錄頁與 Excel；舊紀錄顯示「未記錄」，不回填。`maintain_inspection_data`、`restore_inspection_database`、`rebuild_inspection_database` 指到沒有資料庫的資料夾，或舊手冊寫的位置時，以代碼 2 停下來並顯示正確位置。前三種改為 `INFERENCE_ERROR`；位置設定讀不到時判 NG 並寫明原因。
   - 相容：schema 維持 3，2.6.0 仍能開啟並寫入。新欄位加上去時不會自動備份，**更新工位前要手動備份資料庫**。
-  - 範圍外：自動觸發與圖片檔檢測在推論失敗時仍不寫紀錄；啟用位置檢測但缺標準框時仍會 PASS（PCBA1 上線前要處理）；融合會丟掉裝錯件與板件對位的結果；公司同步的內容沒有加發版。
+  - 範圍外：自動觸發與圖片檔檢測在推論失敗時仍不寫紀錄；啟用位置檢測但缺標準框時仍會 PASS（2.8.1 已處理）；融合會丟掉裝錯件與板件對位的結果；公司同步的內容沒有加發版。
 - **「訓練工具」按鈕顯示正在開、已開啟或開不起來**（inference 2.8.0；training 0.10.0）：
   - 問題：按下後 9～13 秒沒有反應，操作的人會重複按，開出好幾個；開不起來只寫進 log。
   - 修正：訓練工具視窗出現後回報 `WINDOW_READY`，按鈕照實際狀態顯示。兩邊要一起更新；配舊版訓練端時，按鈕要等 60 秒才恢復。
@@ -512,7 +524,7 @@
 | TBD-01 | 各產品允收的漏檢率 | 關卡 5 以驗收快照當時的漏檢數作為上限；Cable1/A 驗收集目前漏檢 0 |
 | TBD-02 | 各產品允收的過殺率 | 目前沒有上限。實際過殺率與 NG 比例請查站上資料庫（見文件開頭說明） |
 | TBD-03 | 每件檢測時間或節拍上限 | 目前沒有定義。實測 p95 133 ms，自動觸發約 404 ms |
-| TBD-04 | 每個產品要檢出哪些缺陷，並確認判定規則 | 目前只寫在模型設定裡，例如 Cable1/A 檢查線序、LED 只檢查顏色；需要跟產品圖面或 BOM 對照確認 |
+| TBD-04 | 每個產品要檢出哪些缺陷，並確認判定規則 | 目前只寫在模型設定裡，例如 Cable1/A 檢查線序、LED 檢查顏色和每區 9 顆的數量；需要跟產品圖面或 BOM 對照確認 |
 | TBD-05 | Cable1/A 什麼時候正式驗證發版，並用正確曝光重拍驗收集 | 目前以「接受風險」模式執行；驗收集的顏色部分已經過時 |
 | TBD-06 | PCBA1 還要不要上線；anomalib 的部署條件 | PCBA1 目前沒有在檢測；repo 內的 PCBA1/B anomalib 模型不可用（2.0.1 起工位會拒絕載入），要用工位格式重新訓練，且需要異常樣本驗證門檻。預設模型 Padim/layer1 分不出 Cable1/A 的板子；PatchCore 的預訓練權重已隨 repo 附上（LIF-14）。Cable1/A 沙盒實驗（不在產線）：只用 07-29 影像訓練時，11-30 之後的正常畫面幾乎全被判異常；加入 12-01 的畫面並固定種子後（LIF-15），11-17 的正常畫面約 0.40、11-30 為 0.00，都低於門檻 0.5（12-03 記下的 11-17 落在 0.53～0.57，是一次未固定種子的訓練）。12-01 的影像依拍攝批次留出時，沒參與訓練的 30 張正常品誤判 1 張。2026-12-28 依板子切分重驗，線序接錯對沒看過的良品板 AUROC 平均只有 0.75（先前的 0.98 是依影像切分）。要用 12-01 開線校正後連續幾天、更多片板子的影像，並依板子切分，才能評估能否上線 |
 | TBD-07 | 資料保存期限與磁碟政策 | 保存期限的程式已經寫好，但沒有啟用；備份從不清理 |
