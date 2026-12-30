@@ -6,7 +6,7 @@
 | 項目 | 內容 |
 |---|---|
 | 基準日期 | 2026-12-04 |
-| 基準版本 | inference **2.6.0**（main `972034f`）· training **0.9.0**（main `bccca96`） |
+| 基準版本 | inference **2.8.0**（main `3a47b74`）· training **0.10.0**（main `3b4922e`） |
 | 範圍 | 推論站（`yolo11_inference`）、訓練（`Yolo11_auto_train`），以及兩者之間的檔案合約 |
 | 出處寫法 | `I/` 代表 yolo11_inference，`T/` 代表 Yolo11_auto_train，格式為 `檔案:行號`。行號會隨程式修改飄移，有疑義時以程式碼為準 |
 
@@ -131,7 +131,7 @@
 |---|---|
 | `PASS` | 彙整時沒有任何失敗訊號 |
 | `DETECTION_FAIL` | 任一判定訊號失敗，也就是產品 NG |
-| `INFERENCE_ERROR` | 推論後端出錯或模型未載入；融合模式逾時或其中一方出錯 |
+| `INFERENCE_ERROR` | 推論後端出錯或模型未載入；融合模式逾時、其中一方出錯或異常模型沒有載入；2.7.0 起，後端沒有回傳有效的判定、異常分數缺少或無效也算 |
 | `ERROR` | 系統忙碌、設定／模型／顏色模型載入失敗、相機失敗、程式例外、存檔失敗 |
 | `CANCELED` | 操作員取消 |
 
@@ -160,7 +160,7 @@
 |---|---|---|---|---|
 | DAT-01 | 影像存放位置 | `Result/日期/產品/區域/結果/{original, preprocessed, annotated, cropped, metadata}/偵測器/` | 已實作 | `I/core/services/results/path_manager.py:57-121` |
 | DAT-02 | 每筆檢測寫一份設定快照 JSON，內容包括判定、原因、偵測框、顏色、線序，以及完整的生效設定 | schema 2 | 已實作 | `I/core/services/results/handler.py:614-707` |
-| DAT-03 | 每筆檢測寫入 SQLite 資料庫（WAL 模式）和 `results.xlsx`（17 欄） | schema v3；資料表 inspections、ai_predictions、inspection_artifacts、review_events、maintenance_events、inspection_sync_outbox | 已實作 | `I/core/services/inspection_database.py:13,290-411` |
+| DAT-03 | 每筆檢測寫入 SQLite 資料庫（WAL 模式）和 `results.xlsx`（17 欄）；2.7.0 起資料庫與紀錄檔 JSON 記下判定當時生效的檢測發版（`inspections.inspection_release`；沒有生效發版記 `UNRELEASED`，舊紀錄空白） | schema v3；資料表 inspections、ai_predictions、inspection_artifacts、review_events、maintenance_events、inspection_sync_outbox | 已實作 | `I/core/services/inspection_database.py:13,290-411` |
 | DAT-04 | NG 證據裁切圖：只有缺件、放錯、位置偏移會產生，所以 Cable1 和 LED 永遠不會有 NG 裁切圖 | — | 已實作 | `I/core/services/results/crops.py:99-155` |
 | DAT-05 | 存檔開關（存原圖、只存 NG、JPEG 品質等）：模型設定裡的值蓋過全域設定（2.5.0 起；之前只讀全域，GAP-07）。有生效發版時屬站點欄位，取自現場 `config.yaml` | 全域預設全部都存、JPEG 品質 95；LED A～D 設定只存 FAIL、JPEG 90 | 已實作（inference 2.5.0） | `I/core/model_config_fields.py`；`I/core/services/model_manager.py` |
 | DAT-06 | 磁碟保留空間：每次存檔前檢查，空間不足時整筆判 `ERROR` | 1024 MB | 已實作 | `I/core/services/results/handler.py:709-732` |
@@ -224,7 +224,7 @@
 
 模型類型（YOLO／anomalib／融合）也能在頂列切換：2.1.1 起頂列分成「產品」與「模型」兩個選單，產品選單每個產品／區域只有一筆，模型選單列出所選產品的類型（YOLO 排第一；只有一種時顯示為灰色、不能點開）。在頂列換產品時模型一律回到 YOLO；自動模式鎖住兩個選單。2.1.0 曾把類型併進產品選單（`PCBA1 · B · YOLO`、`· Anomalib`、`· 混合` 各一筆），因產品清單會隨模型數增加而改掉。工程控制台「一般與安全」的模型選項保留並同步。目前只有 PCBA1/B 有不只一種模型（`I/app/gui/panels/top_bar.py`）。
 
-工程控制台的分頁是：版本與上線、模型補訓、新模型、設備與系統、一般與安全。沒有「訓練工作台」分頁；完整的訓練工具由「模型補訓」頁「其他工具」裡的按鈕開啟（`open_operator_training.bat --open`）。
+工程控制台的分頁是：版本與上線、模型補訓、新模型、設備與系統、一般與安全。沒有「訓練工作台」分頁；完整的訓練工具由「模型補訓」頁「其他工具」裡的按鈕開啟（`open_operator_training.bat --open`）。2.8.0 起按鈕會顯示「開啟中…約 10 秒」與「訓練工具（已開啟）」，已開啟時再按會把視窗帶到最前面；開不起來時跳出視窗寫明原因。
 
 出處：`I/app/gui/panels/control_panel.py:46-822,1105-1121`；`I/app/gui/main_window.py:453-515,608-659`；`I/app/gui/view_builder.py:272-314`；`I/app/gui/line_start_handler.py:272-294`
 
@@ -341,7 +341,7 @@
 | 交接 JSON | 推論 → 訓練 | schema 7，綁定上述四個路徑、樣本清單、類別順序雜湊；`job_kind` 為 `retrain` 或 `new_model`；站上已有設定的 target 帶 `station_rules = {source, sha256, config}`（LIF-18）。指紋演算法兩邊相同，兩邊測試用同一組固定值 |
 | 工作狀態檔 | 推論只在建立工作與啟動訓練行程時寫入（初始狀態、啟動失敗、只累積回饋）；之後只有訓練端寫入：訓練行程接手後是唯一寫入者，接手前就停下時由訓練視窗或啟動器把工作標為失敗（training 0.6.4） | `status.json`，每 5 秒更新心跳，45 秒沒更新視為逾時；部署完成時另記 `deployed_version`、`deployed_weight_sha256`（只在站點清單的 `training_job_id` 是這筆工作時），推論端據此判斷這筆工作的模型是否已上線。新模型評估通過時，訓練端寫 `awaiting_approval` 與 `candidate`（`weights`、`weights_sha256`、`run_dir`、`report`、`evaluation`，含 `evaluated_images`／`evaluated_originals`）。推論端顯示的「不部署」（`declined`）不寫進 `status.json`，是由 `awaiting_approval` 加上 `control.json` 的 `decline_deploy` 推出來的（training 0.7.0／inference 2.3.0）。工作的最終狀態由站點的部署清單決定（training 0.7.1，`T/src/picture_tool/operator_job.py:533` 的 `decide_operator_outcome`）：清單記錄了這筆工作、而且不是這次開始前就在的，才記 `deployed`；跑完卻沒有這樣的紀錄記 `failed`（「部署沒有留下屬於本工作的紀錄」）；開始寫入後才收到的停止記 `deployed` 並註明 |
 | 取消與部署決定 | 推論 → 訓練 | 同目錄的 `control.json`，只由推論寫入（`I/tools/operator_job_control.py`），以 `request_id` 識別同一個請求；推論不改 `status.json`。`action` 有三種：`cancel`（訓練端心跳時讀取）；`approve_deploy`，附 `approved_weight_sha256`，只在新模型 `awaiting_approval` 時，訓練端在第二段開頭讀取；`decline_deploy`，只由推論端讀取 |
-| 訓練啟動器 | 推論 → 訓練 | `open_operator_training.bat <handoff> --background`（背景執行補訓或新模型工作）、`--open`（開啟訓練工具）、`--label <request.json>`（新模型頁開 LabelImg，結束碼回傳給推論端）；`I/app/gui/training_launcher.py` |
+| 訓練啟動器 | 推論 → 訓練 | `open_operator_training.bat <handoff> --background`（背景執行補訓或新模型工作）、`--open`（開啟訓練工具；training 0.10.0 起，視窗出現後在標準輸出印 `WINDOW_READY <視窗代碼>`，推論端 2.8.0 用它判斷是否已開，60 秒沒收到就讓按鈕恢復）、`--label <request.json>`（新模型頁開 LabelImg，結束碼回傳給推論端）；`I/app/gui/training_launcher.py`、`I/app/gui/training_workbench.py` |
 | 站點 YOLO 目錄 | 訓練 → 推論 | `config.yaml`、`deployment_manifest.yaml`（schema 2）、`weights/`、`versions/` |
 | 站點 anomalib 目錄 | 訓練 → 推論 | `config.yaml`，內含相容性戳記（schema 2；training 0.5.0 起另含 `input_transform`） |
 | 站點在地欄位 | 兩邊共同遵守 | 19 個欄位（曝光、增益、校正、存檔設定、顏色調校等），部署與回滾時保留現場的值。其中 4 個顏色欄位在「現場沒有這個欄位」時，兩邊的處理方式不同 |
@@ -364,7 +364,7 @@
 
 | 編號 | 等級 | 落差 | 出處 |
 |---|---|---|---|
-| GAP-01 | **高** | Cable1/A 執行的是「接受風險」模式的草稿發版。檢測紀錄、資料庫、Excel 都沒有記錄發版編號，事後查不出某筆結果是用哪個發版判的 | `I/core/detection_system.py:1396` |
+| GAP-01 | 已解決 | ~~檢測紀錄、資料庫、Excel 都沒有記錄發版編號，事後查不出某筆結果是用哪個發版判的~~ inference 2.7.0 起每筆新紀錄都有，見下方「已解決（2026-12-29，inference 2.7.0、2.8.0；training 0.10.0）」。Cable1/A 仍執行「接受風險」模式的草稿發版（見 REL-03） | `I/core/detection_system.py`（`_stamp_inspection_release`）；`I/core/services/inspection_repository.py` |
 | GAP-02 | 已解決 | ~~顏色模型或 anomalib 權重遺失時，系統只發警告，關掉該項檢查後繼續判定（fail-open）~~ 2.0.0 起改為 ERROR，見下方「已解決（2026-12-03）」 | `I/core/config_validation.py:98-124` |
 | GAP-03 | **高** | LED 沒有數量檢查，多一顆同色 LED 會判 PASS | `I/models/LED/*/yolo/config.yaml` |
 | GAP-04 | 已解決 | ~~操作員用 LabelImg 補的標註，可能因為檔名前綴不同，無法升級成訓練資料：LabelImg 存的是帶前綴的檔名，晉升只讀不帶前綴的標註檔，sidecar 對帳只掃標註工作資料夾~~ training 0.9.0 起每個工作有自己的 `annotation_labels/`，見下方「已解決（2026-12-29，inference 2.6.0；training 0.9.0）」 | `T/src/picture_tool/pending_annotations.py`（`configure_pending_job_workspace`、`reconcile_pending_label_sidecars`） |
@@ -385,6 +385,18 @@
 | GAP-19 | 已解決 | ~~anomalib 的訓練輸入與工位輸入可能不一致，推論端不會發現：工位把畫面 letterbox 成 640×640、存成 JPEG 才交給 anomalib，但載入模型時不比對戳記的 `input_transform`。repo 內的 PCBA1/B 模型包是 10-20 用 YOLO split 訓練的，戳記沒有 `input_transform`，對每張相機原圖都打接近 1.0 分（全部 NG）。PCBA1/B 的 anomalib 目前停用，所以還沒影響產線~~ 2.0.1 起載入時比對，見下方「已解決（2026-12-03）」 | `I/core/anomalib_station_input.py:62`；`I/core/anomalib_lightning_inference.py:231` |
 | GAP-20 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文：用「新模型」建的產品，站點設定沒有 `position_config`；模型補訓預設 `yolo_only` 要求位置檢測「明確關閉」，所以這類產品直接補訓會在訓練前被拒 | `T/src/picture_tool/gui/operator_handoff.py:1968-1972` |
 | GAP-21 | 已解決 | 見下方「已解決（2026-12-23，inference 2.4.0；training 0.8.0）」。原文（12-23 更正：訓練端其實會選 `configs/<產品>_pipeline.yaml`，但只有 PCBA1 有，而且它的類別也是 Cable1 的；部署也會用設定檔的規則重建預期數量、線序、顏色檢查）：補訓的類別一律與訓練設定 `configs/default_pipeline.yaml` 的 `class_names`（Cable1 的五個顏色）比對，顏色輸出設定也沿用它；訓練端不依產品切換設定。Cable1 以外的產品（LED、PCBA1、新模型建的產品）都無法補訓 | `T/src/picture_tool/gui/operator_handoff.py:1127-1137`；`T/configs/default_pipeline.yaml:258-263,347` |
+
+### 已解決（2026-12-29，inference 2.7.0、2.8.0；training 0.10.0）
+
+- **每筆紀錄寫明檢測發版；維運指令不再指錯資料庫；檢查沒做成不判 PASS**（GAP-01；inference 2.7.0）：
+  - 問題：發版只存在記憶體裡，紀錄查不到。手冊要工程師加的 `--result-root Result` 會指到 `yolo11_inference/Result`，還原和重建會在那裡建一個新資料庫並回報成功。後端沒有回傳判定、異常分數無效、融合少了異常模型、位置設定讀不到時，結果會是 PASS 或當成不用檢查（使用中的產品碰不到）。
+  - 修正：在模型判定當下記錄發版，寫進紀錄檔 JSON、資料庫、紀錄頁與 Excel；舊紀錄顯示「未記錄」，不回填。`maintain_inspection_data`、`restore_inspection_database`、`rebuild_inspection_database` 指到沒有資料庫的資料夾，或舊手冊寫的位置時，以代碼 2 停下來並顯示正確位置。前三種改為 `INFERENCE_ERROR`；位置設定讀不到時判 NG 並寫明原因。
+  - 相容：schema 維持 3，2.6.0 仍能開啟並寫入。新欄位加上去時不會自動備份，**更新工位前要手動備份資料庫**。
+  - 範圍外：自動觸發與圖片檔檢測在推論失敗時仍不寫紀錄；啟用位置檢測但缺標準框時仍會 PASS（PCBA1 上線前要處理）；融合會丟掉裝錯件與板件對位的結果；公司同步的內容沒有加發版。
+- **「訓練工具」按鈕顯示正在開、已開啟或開不起來**（inference 2.8.0；training 0.10.0）：
+  - 問題：按下後 9～13 秒沒有反應，操作的人會重複按，開出好幾個；開不起來只寫進 log。
+  - 修正：訓練工具視窗出現後回報 `WINDOW_READY`，按鈕照實際狀態顯示。兩邊要一起更新；配舊版訓練端時，按鈕要等 60 秒才恢復。
+- 驗證：見兩邊 CHANGELOG 與 RevisionNote（完整套件：推論 2925/8＋281、訓練 2013/3；295 張重播和 2.6.0 相同；用工位資料庫的複本與真的訓練工具在沙盒實測）。沒有在工位上跑過。推論 #128～#131，訓練 #70、#71；功能合併時的 main CI：推論 run 52471013555（2.7.0）與 52480740469（2.8.0，`21882f6`），都含已驗證的 Windows 執行檔；訓練 run 52479011798。
 
 ### 已解決（2026-12-29，inference 2.6.0；training 0.9.0）
 
